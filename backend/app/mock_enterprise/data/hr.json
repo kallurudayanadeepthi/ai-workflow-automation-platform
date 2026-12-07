@@ -1,0 +1,288 @@
+{
+  "salary_structures": [
+    {
+      "grade": "G3",
+      "currency": "INR",
+      "monthly_earnings": {
+        "basic": 50000.0,
+        "hra": 20000.0,
+        "special_allowance": 15000.0
+      },
+      "provident_fund_percent_of_basic": 12.0,
+      "professional_tax_monthly": 200.0,
+      "income_tax_percent_of_gross": 10.0
+    },
+    {
+      "grade": "G4",
+      "currency": "INR",
+      "monthly_earnings": {
+        "basic": 60000.0,
+        "hra": 24000.0,
+        "special_allowance": 18000.0
+      },
+      "provident_fund_percent_of_basic": 12.0,
+      "professional_tax_monthly": 200.0,
+      "income_tax_percent_of_gross": 10.0
+    },
+    {
+      "grade": "G5",
+      "currency": "INR",
+      "monthly_earnings": {
+        "basic": 80000.0,
+        "hra": 32000.0,
+        "special_allowance": 28000.0
+      },
+      "provident_fund_percent_of_basic": 12.0,
+      "professional_tax_monthly": 200.0,
+      "income_tax_percent_of_gross": 10.0
+    }
+  ],
+  "employees": [
+    {
+      "employee_id": "E101",
+      "full_name": "Meera Iyer",
+      "email": "meera.iyer@example.com",
+      "department": "Human Resources",
+      "designation": "HR Manager",
+      "location": "Bengaluru",
+      "join_date": "2021-04-12",
+      "manager_id": null,
+      "grade_history": [
+        {
+          "grade": "G4",
+          "effective_from": "2021-04-12"
+        }
+      ],
+      "bank_account_number": "000111222101",
+      "pan_number": "AAAPI0101A"
+    },
+    {
+      "employee_id": "E102",
+      "full_name": "Arjun Sharma",
+      "email": "arjun.sharma@example.com",
+      "department": "Engineering",
+      "designation": "Senior Software Engineer",
+      "location": "Hyderabad",
+      "join_date": "2023-07-03",
+      "manager_id": "E104",
+      "grade_history": [
+        {
+          "grade": "G3",
+          "effective_from": "2023-07-03"
+        },
+        {
+          "grade": "G4",
+          "effective_from": "2025-12-01"
+        }
+      ],
+      "bank_account_number": "000111222102",
+      "pan_number": "AAAPS0102B"
+    },
+    {
+      "employee_id": "E103",
+      "full_name": "Sneha Kulkarni",
+      "email": "sneha.kulkarni@example.com",
+      "department": "Engineering",
+      "designation": "Software Engineer",
+      "location": "Pune",
+      "join_date": "2024-01-15",
+      "manager_id": "E104",
+      "grade_history": [
+        {
+          "grade": "G3",
+          "effective_from": "2024-01-15"
+        }
+      ],
+      "bank_account_number": "000111222103",
+      "pan_number": "AAAPK0103C"
+    },
+    {
+      "employee_id": "E104",
+      "full_name": "Kavya Reddy",
+      "email": "kavya.reddy@example.com",
+      "department": "Engineering",
+      "designation": "Engineering Manager",
+      "location": "Hyderabad",
+      "join_date": "2020-09-01",
+      "manager_id": null,
+      "grade_history": [
+        {
+          "grade": "G5",
+          "effective_from": "2020-09-01"
+        }
+      ],
+      "bank_account_number": "000111222104",
+      "pan_number": "AAAPR0104D"
+    }
+  ],
+  "payroll_records": [
+    {
+      "employee_id": "E101",
+      "month": "2025-11",
+      "working_days": 20,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G4",
+      "earnings": {
+        "basic": 60000.0,
+        "hra": 24000.0,
+        "special_allowance": 18000.0
+      },
+      "gross_pay": 102000.0,
+      "deductions": {
+        "provident_fund": 7200.0,
+        "professional_tax": 200.0,
+        "income_tax": 10200.0
+      },
+      "total_deductions": 17600.0,
+      "net_credited": 84400.0,
+      "credited_on": "2025-11-28"
+    },
+    {
+      "employee_id": "E101",
+      "month": "2025-12",
+      "working_days": 23,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G4",
+      "earnings": {
+        "basic": 60000.0,
+        "hra": 24000.0,
+        "special_allowance": 18000.0
+      },
+      "gross_pay": 102000.0,
+      "deductions": {
+        "provident_fund": 7200.0,
+        "professional_tax": 200.0,
+        "income_tax": 10200.0
+      },
+      "total_deductions": 17600.0,
+      "net_credited": 84400.0,
+      "credited_on": "2025-12-29"
+    },
+    {
+      "employee_id": "E102",
+      "month": "2025-11",
+      "working_days": 20,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G3",
+      "earnings": {
+        "basic": 50000.0,
+        "hra": 20000.0,
+        "special_allowance": 15000.0
+      },
+      "gross_pay": 85000.0,
+      "deductions": {
+        "provident_fund": 6000.0,
+        "professional_tax": 200.0,
+        "income_tax": 8500.0
+      },
+      "total_deductions": 14700.0,
+      "net_credited": 70300.0,
+      "credited_on": "2025-11-28"
+    },
+    {
+      "employee_id": "E102",
+      "month": "2025-12",
+      "working_days": 23,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G3",
+      "earnings": {
+        "basic": 50000.0,
+        "hra": 20000.0,
+        "special_allowance": 15000.0
+      },
+      "gross_pay": 85000.0,
+      "deductions": {
+        "provident_fund": 6000.0,
+        "professional_tax": 200.0,
+        "income_tax": 8500.0
+      },
+      "total_deductions": 14700.0,
+      "net_credited": 70300.0,
+      "credited_on": "2025-12-29"
+    },
+    {
+      "employee_id": "E103",
+      "month": "2025-11",
+      "working_days": 20,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G3",
+      "earnings": {
+        "basic": 50000.0,
+        "hra": 20000.0,
+        "special_allowance": 15000.0
+      },
+      "gross_pay": 85000.0,
+      "deductions": {
+        "provident_fund": 6000.0,
+        "professional_tax": 200.0,
+        "income_tax": 8500.0
+      },
+      "total_deductions": 14700.0,
+      "net_credited": 70300.0,
+      "credited_on": "2025-11-28"
+    },
+    {
+      "employee_id": "E103",
+      "month": "2025-12",
+      "working_days": 23,
+      "loss_of_pay_days": 2,
+      "grade_applied": "G3",
+      "earnings": {
+        "basic": 45652.17,
+        "hra": 18260.87,
+        "special_allowance": 13695.65
+      },
+      "gross_pay": 77608.69,
+      "deductions": {
+        "provident_fund": 5478.26,
+        "professional_tax": 200.0,
+        "income_tax": 7760.87
+      },
+      "total_deductions": 13439.13,
+      "net_credited": 64169.56,
+      "credited_on": "2025-12-29"
+    },
+    {
+      "employee_id": "E104",
+      "month": "2025-11",
+      "working_days": 20,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G5",
+      "earnings": {
+        "basic": 80000.0,
+        "hra": 32000.0,
+        "special_allowance": 28000.0
+      },
+      "gross_pay": 140000.0,
+      "deductions": {
+        "provident_fund": 9600.0,
+        "professional_tax": 200.0,
+        "income_tax": 14000.0
+      },
+      "total_deductions": 23800.0,
+      "net_credited": 116200.0,
+      "credited_on": "2025-11-28"
+    },
+    {
+      "employee_id": "E104",
+      "month": "2025-12",
+      "working_days": 23,
+      "loss_of_pay_days": 0,
+      "grade_applied": "G5",
+      "earnings": {
+        "basic": 80000.0,
+        "hra": 32000.0,
+        "special_allowance": 28000.0
+      },
+      "gross_pay": 140000.0,
+      "deductions": {
+        "provident_fund": 9600.0,
+        "professional_tax": 200.0,
+        "income_tax": 14000.0
+      },
+      "total_deductions": 23800.0,
+      "net_credited": 116200.0,
+      "credited_on": "2025-12-29"
+    }
+  ]
+}

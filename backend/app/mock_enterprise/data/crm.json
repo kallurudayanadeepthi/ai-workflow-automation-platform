@@ -1,0 +1,114 @@
+{
+  "customers": [
+    {
+      "customer_id": "C001",
+      "full_name": "Ananya Rao",
+      "email": "ananya.rao@example.com",
+      "phone": "+91-90000-00001",
+      "loyalty_tier": "gold"
+    },
+    {
+      "customer_id": "C002",
+      "full_name": "Rahul Mehta",
+      "email": "rahul.mehta@example.com",
+      "phone": "+91-90000-00002",
+      "loyalty_tier": "standard"
+    },
+    {
+      "customer_id": "C003",
+      "full_name": "Priya Nair",
+      "email": "priya.nair@example.com",
+      "phone": "+91-90000-00003",
+      "loyalty_tier": "silver"
+    }
+  ],
+  "orders": [
+    {
+      "order_id": "ORD-1001",
+      "customer_id": "C001",
+      "product_id": "P-LAP-14",
+      "product_name": "Nimbus Pro 14 Laptop",
+      "category": "electronics",
+      "quantity": 1,
+      "unit_price": 72000.00,
+      "currency": "INR",
+      "status": "delivered",
+      "ordered_days_ago": 9,
+      "delivered_days_ago": 4
+    },
+    {
+      "order_id": "ORD-1004",
+      "customer_id": "C001",
+      "product_id": "P-MOU-02",
+      "product_name": "Glide Wireless Mouse",
+      "category": "electronics",
+      "quantity": 1,
+      "unit_price": 1499.00,
+      "currency": "INR",
+      "status": "delivered",
+      "ordered_days_ago": 66,
+      "delivered_days_ago": 62
+    },
+    {
+      "order_id": "ORD-1002",
+      "customer_id": "C002",
+      "product_id": "P-HDP-07",
+      "product_name": "Echo Noise-Cancelling Headphones",
+      "category": "electronics",
+      "quantity": 1,
+      "unit_price": 8999.00,
+      "currency": "INR",
+      "status": "delivered",
+      "ordered_days_ago": 50,
+      "delivered_days_ago": 45
+    },
+    {
+      "order_id": "ORD-1003",
+      "customer_id": "C003",
+      "product_id": "P-CHR-11",
+      "product_name": "ErgoFlex Office Chair",
+      "category": "furniture",
+      "quantity": 1,
+      "unit_price": 15999.00,
+      "currency": "INR",
+      "status": "shipped",
+      "ordered_days_ago": 3,
+      "delivered_days_ago": null
+    }
+  ],
+  "policies": [
+    {
+      "policy_id": "POL-REPL-ELEC",
+      "policy_type": "replacement",
+      "category": "electronics",
+      "window_days": 30,
+      "eligible_reasons": ["damaged_on_arrival", "defective"],
+      "requires_delivery": true,
+      "approval_required_above_amount": 50000.00,
+      "max_replacements_per_order": 1,
+      "summary": "Electronics damaged on arrival or defective can be replaced within 30 days of delivery. Replacements for items above INR 50,000 need supervisor approval."
+    },
+    {
+      "policy_id": "POL-REPL-FURN",
+      "policy_type": "replacement",
+      "category": "furniture",
+      "window_days": 15,
+      "eligible_reasons": ["damaged_on_arrival"],
+      "requires_delivery": true,
+      "approval_required_above_amount": 25000.00,
+      "max_replacements_per_order": 1,
+      "summary": "Furniture damaged on arrival can be replaced within 15 days of delivery."
+    },
+    {
+      "policy_id": "POL-RFND-ELEC",
+      "policy_type": "refund",
+      "category": "electronics",
+      "window_days": 10,
+      "eligible_reasons": ["damaged_on_arrival", "defective", "changed_mind"],
+      "requires_delivery": true,
+      "approval_required_above_amount": 20000.00,
+      "max_replacements_per_order": 0,
+      "summary": "Electronics can be returned for a refund within 10 days of delivery."
+    }
+  ]
+}
