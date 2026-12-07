@@ -2,7 +2,7 @@
 
 Portfolio project that will turn a natural-language business request into a validated, auditable workflow. Customer support and payroll will share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 3 of 13, tool registry.** The backend serves two mock enterprise systems (CRM/orders and HR/payroll) and a catalogue of 11 registered tools that call them. No planner, workflow engine, database or model calls exist yet.
+**Current milestone: 4 of 13, plans and plan validation.** The backend serves two mock enterprise systems, a catalogue of 11 registered tools, and a validator that checks a plan (a JSON list of tool steps) before anything runs. No workflow engine, database or model calls exist yet.
 
 ## Layout
 
@@ -13,7 +13,9 @@ Portfolio project that will turn a natural-language business request into a vali
 | `backend/app/mock_enterprise/data/` | Synthetic JSON records (no real people or companies) |
 | `backend/app/registry/` | Tool definition format (`base.py`) and the registry (`registry.py`) |
 | `backend/app/registry/tools/` | Registered tools for customer support and HR/payroll |
-| `backend/app/api/` | Platform routes (`GET /tools`) |
+| `backend/app/planning/` | Plan format (`models.py`), validator (`validator.py`), example plans (`examples.py`) |
+| `backend/app/security/` | Roles and their permissions |
+| `backend/app/api/` | Platform routes (`GET /tools`, `POST /plans/validate`) |
 | `backend/tests/` | Pytest suite |
 | `backend/requirements.txt` | Python packages for the API and tests |
 | `backend/.env.example` | Template for local settings (Groq key, database URL) |
@@ -111,6 +113,34 @@ A tool is an async Python function decorated with `@tool`. Its input and output 
 
 Tool errors say whether a retry could help: network failures and HTTP 5xx are retryable; HTTP 4xx and invalid input are not. Business rules use `Decimal` arithmetic and never call the LLM.
 
+## Plans and validation
+
+A plan is pure data: a goal, a domain and up to 15 steps. Each step names one registered tool, its inputs, the steps it depends on and an optional condition. An input can use an earlier step's result with `$s1.output` or `$s1.output.field`; inside longer text the reference is replaced by its text value. Conditions are a single reference compared with a constant (`equals` / `not_equals`), so a plan can never contain executable logic.
+
+The validator rejects a plan, listing every problem at once, when:
+
+| Code | Problem |
+| --- | --- |
+| `invalid_plan_format` | The JSON does not match the plan format |
+| `unknown_role` | The role is not recognised |
+| `duplicate_step_id` | Two steps share an ID |
+| `unknown_tool` | The tool is not registered |
+| `domain_mismatch` | The tool belongs to another business domain |
+| `permission_denied` | The role lacks the tool's permission |
+| `unknown_input` / `missing_input` / `invalid_input` | Inputs do not match the tool's input schema |
+| `unknown_dependency` / `self_dependency` / `dependency_cycle` | The dependency graph is broken |
+| `missing_dependency` | A step uses another step's output without depending on it |
+| `invalid_reference` / `invalid_condition` | A reference points at a missing step or a field the tool does not return |
+
+A valid plan comes back with its steps grouped into waves (steps in one wave can run in parallel) and with approval flags. Any step using a high-risk tool always requires human approval; a plan can add approval to other steps but never remove it.
+
+| Role | Permissions |
+| --- | --- |
+| `support_agent` | orders, policies, replacement evaluation and creation, notifications |
+| `support_supervisor` | everything a support agent has, plus approving support actions |
+| `hr_analyst` | employee profiles, payroll records, payroll analysis |
+| `employee` | none yet |
+
 ## Run the tests
 
 From `backend` with the virtual environment active:
@@ -119,10 +149,9 @@ From `backend` with the virtual environment active:
 python -m pytest
 ```
 
-## Milestone 3 check
+## Milestone 4 check
 
 1. `python -m pytest` reports all tests passed.
-2. `http://127.0.0.1:8000/docs` shows `GET /tools`, which lists 11 tools with their schemas.
-3. `GET /tools?domain=hr_payroll` lists only the 5 payroll tools.
+2. In `http://127.0.0.1:8000/docs`, `POST /plans/validate` has four examples. The two valid examples return `"valid": true` with `stages`; the wrong-role and unknown-tool examples return `"valid": false` with readable errors.
 
-Next milestone: the plan format and plan validator, which reject any plan that names an unknown tool, passes invalid inputs, has broken dependencies or lacks permission.
+Next milestone: the workflow engine (LangGraph), which runs validated plans: waves in parallel, results passed between steps, conditions, safe retries.
