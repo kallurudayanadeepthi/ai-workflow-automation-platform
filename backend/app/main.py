@@ -1,12 +1,13 @@
 """FastAPI entry point for the workflow platform.
 
-Exposes a health check and the simulated enterprise APIs (Milestone 2).
+Exposes a health check, the simulated enterprise APIs and the tool catalogue.
 Later milestones add planning and execution routes.
 """
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import tools as tools_api
 from app.mock_enterprise import crm_api, hr_api
 
 app = FastAPI(
@@ -29,8 +30,11 @@ app.add_middleware(
 app.include_router(crm_api.router)
 app.include_router(hr_api.router)
 
+# Platform routes.
+app.include_router(tools_api.router)
+
 
 @app.get("/health")
 def health() -> dict[str, str]:
     """Return a small JSON payload when the API process is running."""
-    return {"status": "ok", "service": "ai-workflow-backend", "phase": "2"}
+    return {"status": "ok", "service": "ai-workflow-backend", "phase": "3"}

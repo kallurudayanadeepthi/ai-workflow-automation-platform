@@ -6,10 +6,10 @@ from decimal import Decimal
 from app.mock_enterprise.data_store import EnterpriseDataStore
 
 
-def test_health_reports_phase_2(client):
+def test_health_is_ok(client):
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json()["phase"] == "2"
+    assert response.json()["status"] == "ok"
 
 
 # --- CRM -------------------------------------------------------------------
