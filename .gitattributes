@@ -1,0 +1,10 @@
+# Store and check out text files with LF line endings on every OS,
+# so Windows and Linux contributors see identical files and Git
+# stops warning about CRLF conversion. Binary files are detected
+# automatically and left alone.
+* text=auto eol=lf
+
+# PowerShell and batch scripts conventionally keep Windows line endings.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -2,7 +2,7 @@
 
 Portfolio project that will turn a natural-language business request into a validated, auditable workflow. Customer support and payroll will share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 4 of 13, plans and plan validation.** The backend serves two mock enterprise systems, a catalogue of 11 registered tools, and a validator that checks a plan (a JSON list of tool steps) before anything runs. No workflow engine, database or model calls exist yet.
+**Current milestone: 5 of 13, workflow engine.** The backend validates a plan (a JSON list of tool steps) and runs it with one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. Runs live in memory for now; there is no database, approval flow or LLM yet.
 
 ## Layout
 
@@ -15,7 +15,9 @@ Portfolio project that will turn a natural-language business request into a vali
 | `backend/app/registry/tools/` | Registered tools for customer support and HR/payroll |
 | `backend/app/planning/` | Plan format (`models.py`), validator (`validator.py`), example plans (`examples.py`) |
 | `backend/app/security/` | Roles and their permissions |
-| `backend/app/api/` | Platform routes (`GET /tools`, `POST /plans/validate`) |
+| `backend/app/engine/` | Workflow engine (`graph.py`), run records (`models.py`), reference resolution (`references.py`) |
+| `backend/app/config.py` | Settings read from environment variables or `backend/.env` |
+| `backend/app/api/` | Platform routes (`/tools`, `/plans/validate`, `/runs`) |
 | `backend/tests/` | Pytest suite |
 | `backend/requirements.txt` | Python packages for the API and tests |
 | `backend/.env.example` | Template for local settings (Groq key, database URL) |
@@ -141,6 +143,32 @@ A valid plan comes back with its steps grouped into waves (steps in one wave can
 | `hr_analyst` | employee profiles, payroll records, payroll analysis |
 | `employee` | none yet |
 
+## Workflow engine
+
+`POST /runs` validates a plan and, only if it is valid, runs it. One LangGraph graph runs every plan; it knows nothing about orders or payroll.
+
+```
+START -> schedule --(ready steps)--> run_step x N (parallel) --+
+            ^                                                  |
+            +--------------------------------------------------+
+            |  (nothing left to run)
+            v
+          finish -> END
+```
+
+- **schedule** finds steps whose dependencies have succeeded, skips a step when its condition is false or an upstream step was skipped, parks steps that need approval, and sends the rest to `run_step` together (LangGraph `Send`).
+- **run_step** fills in `$step.output` references, calls the tool through `ToolSpec.run` (input and output validated), and records inputs, output, attempts and timing.
+- **finish** sets the run status: `completed`, `failed` or `awaiting_approval`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Retries | Only when the error is retryable **and** the tool is idempotent; up to 3 attempts with growing delays |
+| Timeouts | Each tool call is limited (15 s by default); a timeout counts as a retryable error |
+| Failure | After a step fails, no new steps start; waiting steps are marked skipped |
+| Approval | Steps that need approval are not run; the run ends as `awaiting_approval` (approve/resume comes in Milestone 7) |
+
+State is checkpointed by LangGraph after every step, keyed by run ID (in memory for now). `GET /runs/{run_id}` reads it back. The engine keeps one shared HTTP client, because creating a client per call costs about 250 ms.
+
 ## Run the tests
 
 From `backend` with the virtual environment active:
@@ -149,9 +177,12 @@ From `backend` with the virtual environment active:
 python -m pytest
 ```
 
-## Milestone 4 check
+## Milestone 5 check
 
 1. `python -m pytest` reports all tests passed.
-2. In `http://127.0.0.1:8000/docs`, `POST /plans/validate` has four examples. The two valid examples return `"valid": true` with `stages`; the wrong-role and unknown-tool examples return `"valid": false` with readable errors.
+2. In `/docs`, `POST /runs` with the payroll example returns `"status": "completed"`, and step `s5` reports that E102 was underpaid by INR 14,100.00.
+3. The laptop replacement example returns `"status": "awaiting_approval"`: s1 to s3 succeeded, s4 is awaiting approval, s6 is skipped.
+4. The wrong-role example returns HTTP 422 and nothing runs.
+5. `GET /runs/{run_id}` returns a run created above.
 
-Next milestone: the workflow engine (LangGraph), which runs validated plans: waves in parallel, results passed between steps, conditions, safe retries.
+Next milestone: PostgreSQL persistence for runs, checkpoints and the audit log.
