@@ -61,9 +61,9 @@ class ToolRegistry:
 def build_default_registry() -> ToolRegistry:
     # Imported here so that importing the registry module alone stays cheap
     # and free of circular imports.
-    from .tools import payroll_tools, support_tools
+    from .tools import payroll_tools, refund_tools, support_tools
 
-    return ToolRegistry([*support_tools.TOOLS, *payroll_tools.TOOLS])
+    return ToolRegistry([*support_tools.TOOLS, *refund_tools.TOOLS, *payroll_tools.TOOLS])
 
 
 @lru_cache

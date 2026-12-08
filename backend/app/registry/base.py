@@ -78,10 +78,23 @@ class ToolContext:
            talks to the app in-process, so no server needs to be running.
     today: injected rather than read from the clock inside tools, so
            date-based rules (like the replacement window) are testable.
+    run_id / step_id: which workflow step is running. Tools that move
+           money use them to build an idempotency key.
     """
 
     http: httpx.AsyncClient
     today: date = field(default_factory=date.today)
+    run_id: str | None = None
+    step_id: str | None = None
+
+    @property
+    def idempotency_key(self) -> str:
+        """Same run + same step = same key, however many times the step is retried."""
+        if not (self.run_id and self.step_id):
+            raise ToolExecutionError(
+                "This tool must run inside a workflow (no run/step ID for an idempotency key)"
+            )
+        return f"{self.run_id}:{self.step_id}"
 
 
 ToolHandler = Callable[[Any, ToolContext], Awaitable[Any]]
@@ -101,6 +114,7 @@ class ToolDescription(BaseModel):
     permission: str
     risk_level: RiskLevel
     idempotent: bool
+    trusted_inputs: dict[str, str]
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
 
@@ -116,6 +130,8 @@ class ToolSpec:
     input_model: type[BaseModel]
     output_model: type[BaseModel]
     handler: ToolHandler
+    # input name -> tool whose output it must come from (see tool() below)
+    trusted_inputs: dict[str, str] = field(default_factory=dict)
 
     async def run(self, raw_input: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         """Validate input, call the handler, validate output, return plain JSON data."""
@@ -151,6 +167,7 @@ class ToolSpec:
             permission=self.permission,
             risk_level=self.risk_level,
             idempotent=self.idempotent,
+            trusted_inputs=dict(self.trusted_inputs),
             input_schema=self.input_model.model_json_schema(),
             output_schema=self.output_model.model_json_schema(),
         )
@@ -173,6 +190,7 @@ def tool(
     permission: str,
     risk_level: RiskLevel,
     idempotent: bool,
+    trusted_inputs: dict[str, str] | None = None,
 ) -> Callable[[ToolHandler], ToolSpec]:
     """Turn an async function into a ToolSpec.
 
@@ -180,6 +198,11 @@ def tool(
         async def my_tool(args: SomeInputModel, ctx: ToolContext) -> SomeOutputModel
     Mistakes (wrong name format, missing type hints, not async) fail at
     import time, so a broken tool can never reach the registry.
+
+    trusted_inputs: {"proposal": "calculate_refund_amount"} means the plan
+    must fill `proposal` with the whole output of a calculate_refund_amount
+    step. A value written directly into the plan (for example an amount
+    an LLM made up) is rejected by the validator.
     """
 
     def decorator(func: ToolHandler) -> ToolSpec:
@@ -196,6 +219,10 @@ def tool(
             if not (isinstance(model, type) and issubclass(model, BaseModel)):
                 raise TypeError(f"Tool '{name}' needs a Pydantic model as its {label} type hint")
 
+        for input_name in trusted_inputs or {}:
+            if input_name not in input_model.model_fields:
+                raise TypeError(f"Tool '{name}': trusted input '{input_name}' is not an input field")
+
         return ToolSpec(
             name=name,
             description=description,
@@ -206,6 +233,7 @@ def tool(
             input_model=input_model,
             output_model=output_model,
             handler=func,
+            trusted_inputs=dict(trusted_inputs or {}),
         )
 
     return decorator

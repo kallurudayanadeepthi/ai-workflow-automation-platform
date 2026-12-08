@@ -6,7 +6,8 @@ Checks, in order:
   3. Tools          every tool is registered and belongs to the plan's domain
   4. Permissions    the user's role holds each tool's permission
   5. Inputs         no unknown inputs, no missing required inputs,
-                    literal values match the tool's input schema
+                    literal values match the tool's input schema,
+                    trusted inputs come from the tool they must come from
   6. Dependencies   depends_on names real steps, no step depends on itself
   7. References     $sX.output... points at a step this step depends on,
                     and at a field that step's tool really returns
@@ -36,6 +37,7 @@ from .models import (
     ValidatedStep,
     ValidationIssue,
     find_references,
+    is_whole_reference,
 )
 
 
@@ -90,6 +92,7 @@ def validate_plan(
                 step.id,
             )
         _check_inputs(step, spec, fail)
+        _check_trusted_inputs(step, spec, steps_by_id, fail)
 
     # 6. Dependencies -------------------------------------------------------------
     for step in plan.steps:
@@ -189,6 +192,27 @@ def _check_inputs(step: PlanStep, spec: ToolSpec, fail) -> None:
             fail(
                 "invalid_input",
                 f"Input '{name}' for '{spec.name}': {exc.errors()[0]['msg']}",
+                step.id,
+            )
+
+
+def _check_trusted_inputs(step: PlanStep, spec: ToolSpec, steps_by_id, fail) -> None:
+    """Inputs such as a refund proposal must be the whole output of a specific tool.
+
+    This stops a plan (and so an LLM) from writing its own refund amount:
+    the money figure can only come from the deterministic calculation step.
+    """
+    for name, source_tool in spec.trusted_inputs.items():
+        if name not in step.inputs:
+            continue  # reported as missing_input
+        value = step.inputs[name]
+        refs = find_references(value) if is_whole_reference(value) else []
+        source = steps_by_id.get(refs[0].step_id) if refs else None
+        if not refs or refs[0].path or (source is not None and source.tool != source_tool):
+            fail(
+                "untrusted_input",
+                f"Input '{name}' of '{spec.name}' must be the whole output of a "
+                f"'{source_tool}' step, e.g. \"$s4.output\"",
                 step.id,
             )
 

@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     max_attempts: int = 3
     retry_base_delay_seconds: float = 0.5
 
+    # How long a paused step waits for a human decision before it expires.
+    approval_ttl_hours: float = 24.0
+
     # Used from later milestones.
     groq_api_key: str = ""
     database_url: str = ""

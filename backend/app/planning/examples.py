@@ -115,3 +115,74 @@ PAYROLL_COMPARISON_PLAN = {
         },
     ],
 }
+
+# "My laptop arrived damaged. I purchased it 10 days ago and want a refund."
+# (customer C001, handled by a support agent). Pauses for approval at s5.
+REFUND_REQUEST_TEXT = "My laptop arrived damaged. I purchased it 10 days ago and want a refund."
+
+REFUND_PLAN = {
+    "goal": "Refund customer C001 for a laptop that arrived damaged",
+    "domain": "customer_support",
+    "steps": [
+        {
+            "id": "s1",
+            "tool": "find_customer_order",
+            "purpose": "Find the laptop order",
+            "inputs": {"customer_id": "C001", "product_hint": "laptop"},
+        },
+        {
+            "id": "s2",
+            "tool": "get_policy",
+            "purpose": "Get the refund policy for the product's category",
+            "inputs": {"policy_type": "refund", "category": "$s1.output.category"},
+            "depends_on": ["s1"],
+        },
+        {
+            "id": "s3",
+            "tool": "check_refund_eligibility",
+            "purpose": "Apply the refund policy to the order",
+            "inputs": {"order": "$s1.output", "policy": "$s2.output", "reason": "damaged_on_arrival"},
+            "depends_on": ["s1", "s2"],
+        },
+        {
+            "id": "s4",
+            "tool": "calculate_refund_amount",
+            "purpose": "Calculate the refund and prepare it for review",
+            "inputs": {"order": "$s1.output", "policy": "$s2.output", "eligibility": "$s3.output"},
+            "depends_on": ["s3"],
+            "condition": {"ref": "$s3.output.eligible", "operator": "equals", "value": True},
+        },
+        {
+            "id": "s5",
+            "tool": "issue_refund",
+            "purpose": "Refund the customer (needs supervisor approval)",
+            "inputs": {"proposal": "$s4.output"},
+            "depends_on": ["s4"],
+        },
+        {
+            "id": "s6",
+            "tool": "send_customer_notification",
+            "purpose": "Confirm the refund to the customer",
+            "inputs": {
+                "customer_id": "C001",
+                "channel": "email",
+                "message": "Your refund $s5.output.refund_id of $s5.output.currency "
+                "$s5.output.amount for order $s5.output.order_id has been processed.",
+            },
+            "depends_on": ["s5"],
+        },
+        {
+            "id": "s7",
+            "tool": "send_customer_notification",
+            "purpose": "Explain the decision if the order is not eligible",
+            "inputs": {
+                "customer_id": "C001",
+                "channel": "email",
+                "message": "We are sorry: order $s1.output.order_id is not eligible for a refund "
+                "under our policy. A support agent will contact you.",
+            },
+            "depends_on": ["s3"],
+            "condition": {"ref": "$s3.output.eligible", "operator": "equals", "value": False},
+        },
+    ],
+}

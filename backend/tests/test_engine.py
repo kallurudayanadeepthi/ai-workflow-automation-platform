@@ -13,7 +13,8 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.api.deps import get_engine
+from app.api.deps import get_approvals, get_engine
+from app.approvals.service import ApprovalService
 from app.engine.graph import WorkflowEngine
 from app.engine.references import ReferenceResolutionError, condition_holds, resolve
 from app.main import app
@@ -265,29 +266,35 @@ def test_condition_compares_booleans_strictly():
 
 # --- API ---------------------------------------------------------------------------------------
 
+AGENT = {"Authorization": "Bearer demo-agent-asha"}
+ANALYST = {"Authorization": "Bearer demo-analyst-meera"}
+
 
 @pytest.fixture
 def api(client, registry):
     # One engine instance for the whole test, so GET can find runs created by POST.
     engine = make_engine(registry)
+    service = ApprovalService(engine, engine.store)
     app.dependency_overrides[get_engine] = lambda: engine
+    app.dependency_overrides[get_approvals] = lambda: service
     yield client
     app.dependency_overrides.clear()
 
 
 def test_post_runs_executes_plan(api):
-    response = api.post("/runs", json={"role": "hr_analyst", "plan": PAYROLL_COMPARISON_PLAN})
+    response = api.post("/runs", json={"plan": PAYROLL_COMPARISON_PLAN}, headers=ANALYST)
     assert response.status_code == 201
     body = response.json()
     assert body["status"] == "completed"
+    assert body["role"] == "hr_analyst" and body["requested_by"] == "analyst.meera"
 
-    fetched = api.get(f"/runs/{body['run_id']}")
+    fetched = api.get(f"/runs/{body['run_id']}", headers=ANALYST)
     assert fetched.status_code == 200
     assert fetched.json()["status"] == "completed"
 
 
 def test_invalid_plan_is_rejected_before_running(api):
-    response = api.post("/runs", json={"role": "support_agent", "plan": PAYROLL_COMPARISON_PLAN})
+    response = api.post("/runs", json={"plan": PAYROLL_COMPARISON_PLAN}, headers=AGENT)
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert "nothing was run" in detail["message"]
@@ -295,5 +302,19 @@ def test_invalid_plan_is_rejected_before_running(api):
 
 
 def test_unknown_run_is_404(api):
-    assert api.get("/runs/run_000000000000").status_code == 404
-    assert api.get("/runs/not-a-run-id").status_code == 422
+    assert api.get("/runs/run_000000000000", headers=AGENT).status_code == 404
+    assert api.get("/runs/not-a-run-id", headers=AGENT).status_code == 422
+
+
+def test_runs_need_sign_in(api):
+    assert api.post("/runs", json={"plan": PAYROLL_COMPARISON_PLAN}).status_code == 401
+    assert api.get("/runs").status_code == 401
+    bad = {"Authorization": "Bearer not-a-real-token"}
+    assert api.get("/runs", headers=bad).status_code == 401
+
+
+def test_role_comes_from_the_user_not_the_body(api):
+    # A support agent cannot claim to be the HR analyst; an unknown body field is ignored.
+    response = api.post("/runs", json={"role": "hr_analyst", "plan": PAYROLL_COMPARISON_PLAN}, headers=AGENT)
+    assert response.status_code == 422
+    assert response.json()["detail"]["errors"][0]["code"] == "permission_denied"

@@ -12,7 +12,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
@@ -26,32 +25,12 @@ from app.planning.validator import validate_plan
 pytestmark = pytest.mark.anyio
 
 LOOP_OPTIONS = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-TEST_DATABASE = "ai_workflow_test"
-
-
 def in_process_http() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
 
 
 @pytest.fixture
-def test_db_url() -> str:
-    url = get_settings().database_url
-    if not url:
-        pytest.skip("DATABASE_URL is not set; PostgreSQL tests skipped")
-    return make_url(url).set(database=TEST_DATABASE).render_as_string(hide_password=False)
-
-
-async def wipe(url: str) -> None:
-    engine = create_async_engine(url)
-    async with engine.begin() as conn:
-        await conn.execute(text(
-            "TRUNCATE workflow_runs, audit_events, checkpoints, checkpoint_blobs, checkpoint_writes"
-        ))
-    await engine.dispose()
-
-
-@pytest.fixture
-async def pg(test_db_url):
+async def pg(test_db_url, wipe):
     """(store, checkpointer) on a freshly emptied test database."""
     reset_store()
     async with open_postgres(test_db_url) as (store, checkpointer):
@@ -128,7 +107,7 @@ async def test_unknown_run_is_none(pg):
     assert await store.get("run_000000000000") is None
 
 
-async def test_paused_run_survives_restart(registry, test_db_url):
+async def test_paused_run_survives_restart(registry, test_db_url, wipe):
     """Close every connection (like stopping the server), reopen, and the run is still there."""
     reset_store()
     async with open_postgres(test_db_url) as (store, checkpointer):
@@ -151,14 +130,15 @@ async def test_paused_run_survives_restart(registry, test_db_url):
 
 
 @pytest.fixture
-def live_client(test_db_url, monkeypatch):
+def live_client(test_db_url, wipe, monkeypatch):
     """Start the app with its real lifespan, pointed at the test database."""
     monkeypatch.setenv("DATABASE_URL", test_db_url)
     get_settings.cache_clear()
     reset_store()
-    asyncio.run(wipe(test_db_url), loop_factory=LOOP_OPTIONS.get("loop_factory"))
     try:
         with TestClient(app, backend_options=LOOP_OPTIONS) as client:
+            # Wipe after startup, so the tables certainly exist.
+            asyncio.run(wipe(test_db_url), loop_factory=LOOP_OPTIONS.get("loop_factory"))
             app.state.engine.http_factory = in_process_http  # call mock APIs in-process
             yield client
     finally:
@@ -168,14 +148,16 @@ def live_client(test_db_url, monkeypatch):
 def test_api_stores_and_lists_runs(live_client):
     assert live_client.get("/health").json()["storage"] == "postgresql"
 
-    created = live_client.post("/runs", json={"role": "hr_analyst", "plan": PAYROLL_COMPARISON_PLAN})
+    analyst = {"Authorization": "Bearer demo-analyst-meera"}
+    created = live_client.post("/runs", json={"plan": PAYROLL_COMPARISON_PLAN}, headers=analyst)
     assert created.status_code == 201
     run_id = created.json()["run_id"]
 
-    history = live_client.get("/runs").json()
+    history = live_client.get("/runs", headers=analyst).json()
     assert [r["run_id"] for r in history] == [run_id]
-    assert live_client.get(f"/runs/{run_id}").json()["status"] == "completed"
-    assert live_client.get("/runs", params={"status": "failed"}).json() == []
+    stored = live_client.get(f"/runs/{run_id}", headers=analyst).json()
+    assert stored["status"] == "completed" and stored["requested_by"] == "analyst.meera"
+    assert live_client.get("/runs", params={"status": "failed"}, headers=analyst).json() == []
 
 
 def test_app_falls_back_to_memory_without_database(monkeypatch):

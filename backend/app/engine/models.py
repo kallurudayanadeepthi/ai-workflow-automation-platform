@@ -7,17 +7,18 @@ in a checkpoint now, and Milestone 6 can write it to PostgreSQL.
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 StepStatus = Literal[
     "pending",  # not started yet
     "running",  # handed to run_step
     "succeeded",
     "failed",
-    "skipped",  # condition false, or an upstream step was skipped/failed
-    "awaiting_approval",  # needs a human decision before it can run
+    "skipped",  # condition false, or an upstream step was skipped/failed/rejected
+    "awaiting_approval",  # paused: needs a human decision before it can run
+    "rejected",  # a human (or an expiry) decided it must not run
 ]
-RunStatus = Literal["running", "completed", "failed", "awaiting_approval"]
+RunStatus = Literal["running", "completed", "failed", "awaiting_approval", "rejected"]
 
 EventType = Literal[
     "run_started",
@@ -26,7 +27,10 @@ EventType = Literal[
     "step_succeeded",
     "step_failed",
     "step_skipped",
-    "step_awaiting_approval",
+    "approval_requested",
+    "approval_granted",
+    "approval_rejected",
+    "approval_expired",
     "run_finished",
 ]
 
@@ -49,13 +53,50 @@ class StepRun(BaseModel):
     started_at: str | None = None
     finished_at: str | None = None
     duration_ms: int | None = None
+    approval_request: "ApprovalRequest | None" = None
+    approval: "ApprovalDecision | None" = None
 
 
 class RunEvent(BaseModel):
     at: str = Field(default_factory=now_iso)
     type: EventType
     step_id: str | None = None
+    tool: str | None = Field(default=None, description="Tool of the step, e.g. issue_refund")
     message: str
+
+
+class ApprovalRequest(BaseModel):
+    """What a reviewer sees: the exact action that will run if they approve.
+
+    `inputs` are the step's inputs with every reference already filled in,
+    so for issue_refund it contains the full refund proposal.
+    """
+
+    approval_id: str = Field(description="Stable ID: apr_<run>_<step>, so it can be created idempotently")
+    run_id: str
+    step_id: str
+    tool: str
+    purpose: str
+    risk_level: str
+    reason: str
+    requested_at: str = Field(default_factory=now_iso)
+    inputs: dict[str, Any]
+
+
+class ApprovalDecision(BaseModel):
+    """A human decision (or an automatic expiry) that resumes a paused run."""
+
+    step_id: str
+    decision: Literal["approved", "rejected", "expired"]
+    decided_by: str = Field(min_length=1, max_length=100)
+    comment: str | None = Field(default=None, max_length=1000)
+    decided_at: str = Field(default_factory=now_iso)
+
+    @model_validator(mode="after")
+    def rejection_needs_a_reason(self) -> "ApprovalDecision":
+        if self.decision == "rejected" and len((self.comment or "").strip()) < 3:
+            raise ValueError("A rejection needs a reason in `comment` (at least 3 characters)")
+        return self
 
 
 class WorkflowRun(BaseModel):
@@ -72,6 +113,8 @@ class WorkflowRun(BaseModel):
     steps: list[StepRun]
     events: list[RunEvent]
     plan: dict[str, Any] = Field(description="The validated plan this run executed")
+    requested_by: str | None = Field(default=None, description="User who started the run")
+    request_text: str | None = Field(default=None, description="The business request, in the user's words")
 
     def summary(self) -> "RunSummary":
         counts: dict[str, int] = {}

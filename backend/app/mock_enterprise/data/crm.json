@@ -33,7 +33,7 @@
       "unit_price": 72000.00,
       "currency": "INR",
       "status": "delivered",
-      "ordered_days_ago": 9,
+      "ordered_days_ago": 10,
       "delivered_days_ago": 4
     },
     {
@@ -108,7 +108,8 @@
       "requires_delivery": true,
       "approval_required_above_amount": 20000.00,
       "max_replacements_per_order": 0,
-      "summary": "Electronics can be returned for a refund within 10 days of delivery."
+      "restocking_fee_percent": 10.00,
+      "summary": "Electronics can be returned for a refund within 10 days of delivery. Damaged or defective items are refunded in full; a 10% restocking fee applies when the customer changed their mind. Refunds above INR 20,000 need supervisor approval."
     }
   ]
 }

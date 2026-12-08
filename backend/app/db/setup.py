@@ -1,12 +1,15 @@
 """Open PostgreSQL connections for the app (and the tests).
 
+Our tables: workflow_runs, approvals, audit_events (see models.py).
 Two connection pools are opened against the same database:
   * SQLAlchemy (async) for our own tables, workflow_runs and audit_events.
   * psycopg_pool for LangGraph's AsyncPostgresSaver, which writes the
     engine checkpoints. LangGraph talks to psycopg directly.
 
-Tables are created if they are missing. A larger project would manage
-schema changes with a migration tool such as Alembic.
+Tables are created if they are missing. create_all never changes a table
+that already exists, so columns added after a table was first created are
+added by the small, idempotent statements in SCHEMA_UPGRADES. A larger
+project would manage schema changes with a migration tool such as Alembic.
 """
 
 import asyncio
@@ -16,11 +19,23 @@ from contextlib import asynccontextmanager
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from .models import Base
 from .store import PostgresRunStore
+
+
+# Each statement must be safe to run on every startup (IF NOT EXISTS).
+SCHEMA_UPGRADES = [
+    # Milestone 7: events record which tool they are about.
+    "ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS tool VARCHAR(64)",
+    "CREATE INDEX IF NOT EXISTS ix_audit_events_tool ON audit_events (tool)",
+    # Milestone 7: runs record who asked, and the request in their words.
+    "ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS requested_by VARCHAR(100)",
+    "ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS request_text TEXT",
+]
 
 
 def ensure_compatible_event_loop() -> None:
@@ -52,6 +67,8 @@ async def open_postgres(database_url: str) -> AsyncIterator[tuple[PostgresRunSto
     try:
         async with sql_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            for statement in SCHEMA_UPGRADES:
+                await conn.execute(text(statement))
 
         pool = AsyncConnectionPool(
             conninfo=_libpq_url(database_url),

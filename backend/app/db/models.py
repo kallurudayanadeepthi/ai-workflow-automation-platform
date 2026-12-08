@@ -2,6 +2,8 @@
 
 workflow_runs   one row per run: what was asked, by which role, the
                 validated plan, the latest state of every step.
+approvals       one row per step that paused for a human decision: who
+                asked, when it expires, who decided, when and why.
 audit_events    an append-only timeline: one row per thing that happened.
                 Rows are only ever inserted, never updated or deleted
                 (except when the whole run is deleted).
@@ -37,6 +39,30 @@ class RunRow(Base):
     steps: Mapped[list[Any]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    requested_by: Mapped[str | None] = mapped_column(String(100))  # added in Milestone 7
+    request_text: Mapped[str | None] = mapped_column(Text)  # added in Milestone 7
+
+
+class ApprovalRow(Base):
+    __tablename__ = "approvals"
+    # A step can be waiting for at most one decision.
+    __table_args__ = (UniqueConstraint("run_id", "step_id", name="uq_approvals_run_step"),)
+
+    approval_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("workflow_runs.run_id", ondelete="CASCADE"), index=True)
+    step_id: Mapped[str] = mapped_column(String(32))
+    tool: Mapped[str] = mapped_column(String(64))
+    domain: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    requested_by: Mapped[str | None] = mapped_column(String(100))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(100))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    comment: Mapped[str | None] = mapped_column(Text)
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resume_error: Mapped[str | None] = mapped_column(Text)
+    request: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class AuditEventRow(Base):
@@ -52,4 +78,5 @@ class AuditEventRow(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     type: Mapped[str] = mapped_column(String(40), index=True)
     step_id: Mapped[str | None] = mapped_column(String(32))
+    tool: Mapped[str | None] = mapped_column(String(64), index=True)  # added in Milestone 7
     message: Mapped[str] = mapped_column(Text)

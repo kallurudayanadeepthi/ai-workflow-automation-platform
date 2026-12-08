@@ -26,6 +26,8 @@ from .models import (
     Order,
     PayrollRecord,
     Policy,
+    Refund,
+    RefundRequest,
     Replacement,
     ReplacementRequest,
     SalaryStructure,
@@ -51,6 +53,10 @@ def _read_json(filename: str) -> dict:
 
 def _days_ago(today: date, days: int | None) -> date | None:
     return None if days is None else today - timedelta(days=days)
+
+
+class RefundConflict(Exception):
+    """The order already has a refund under a different idempotency key."""
 
 
 class EnterpriseDataStore:
@@ -84,6 +90,10 @@ class EnterpriseDataStore:
         # engine will later call these endpoints in parallel.
         self.replacements: dict[str, Replacement] = {}
         self.notifications: list[Notification] = []
+        self.refunds: dict[str, Refund] = {}
+        # Fault injection for demos and tests: when True, the refund
+        # endpoint answers 503 as if the payment system were down.
+        self.refund_outage = False
         self._lock = threading.Lock()
 
     # --- writes ------------------------------------------------------------
@@ -109,6 +119,34 @@ class EnterpriseDataStore:
             )
             self.replacements[replacement.replacement_id] = replacement
             return replacement
+
+    def create_refund(self, request: RefundRequest) -> Refund:
+        """Issue a refund, keyed by idempotency key.
+
+        * Same key again      -> the original refund comes back (no new money moves).
+        * Different key, same order -> RefundConflict: an order is refunded once.
+        """
+        with self._lock:
+            for existing in self.refunds.values():
+                if existing.idempotency_key == request.idempotency_key:
+                    return existing.model_copy(update={"already_existed": True})
+            for existing in self.refunds.values():
+                if existing.order_id == request.order_id:
+                    raise RefundConflict(
+                        f"Order {request.order_id} was already refunded ({existing.refund_id})"
+                    )
+            refund = Refund(
+                refund_id=f"RFD-{len(self.refunds) + 1:04d}",
+                order_id=request.order_id,
+                amount=request.amount,
+                currency=request.currency,
+                reason=request.reason,
+                status="processed",
+                idempotency_key=request.idempotency_key,
+                created_at=datetime.now(timezone.utc),
+            )
+            self.refunds[refund.refund_id] = refund
+            return refund
 
     def send_notification(self, request: NotificationRequest, recipient: str) -> Notification:
         with self._lock:

@@ -18,6 +18,8 @@ _SUPPORT_BASE = frozenset(
         "policies:read",
         "replacements:evaluate",
         "replacements:create",
+        "refunds:evaluate",
+        "refunds:issue",  # agents may propose a refund; a supervisor must approve it
         "notifications:send",
     }
 )

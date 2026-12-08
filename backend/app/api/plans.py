@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
 
-from app.planning.examples import PAYROLL_COMPARISON_PLAN, SUPPORT_REPLACEMENT_PLAN
+from app.planning.examples import PAYROLL_COMPARISON_PLAN, REFUND_PLAN, SUPPORT_REPLACEMENT_PLAN
 from app.planning.models import PlanValidationResult
 from app.planning.validator import validate_plan
 from app.registry.registry import ToolRegistry, get_registry
@@ -30,6 +30,10 @@ class ValidatePlanRequest(BaseModel):
 
 
 EXAMPLES = {
+    "refund_valid": {
+        "summary": "Damaged laptop refund (valid for support_agent; pauses for approval)",
+        "value": {"role": "support_agent", "plan": REFUND_PLAN},
+    },
     "support_valid": {
         "summary": "Laptop replacement (valid for support_agent)",
         "value": {"role": "support_agent", "plan": SUPPORT_REPLACEMENT_PLAN},
@@ -49,7 +53,7 @@ EXAMPLES = {
             "plan": {
                 "goal": "Refund everything",
                 "domain": "customer_support",
-                "steps": [{"id": "s1", "tool": "issue_refund", "inputs": {"order_id": "ORD-1001"}}],
+                "steps": [{"id": "s1", "tool": "wire_money_abroad", "inputs": {"order_id": "ORD-1001"}}],
             },
         },
     },

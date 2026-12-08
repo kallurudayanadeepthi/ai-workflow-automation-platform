@@ -108,7 +108,7 @@ def test_unknown_role_is_denied(check):
 
 def test_unknown_tool(check):
     plan = support_plan()
-    step(plan, "s4")["tool"] = "issue_refund"
+    step(plan, "s4")["tool"] = "wire_money_abroad"
     assert ("unknown_tool", "s4") in codes(check(plan))
 
 

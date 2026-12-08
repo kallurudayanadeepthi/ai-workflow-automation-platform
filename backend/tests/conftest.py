@@ -7,7 +7,11 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.config import get_settings
 from app.main import app
 from app.mock_enterprise.data_store import reset_store
 from app.registry.base import ToolContext
@@ -47,3 +51,32 @@ async def tool_ctx() -> AsyncIterator[ToolContext]:
 @pytest.fixture
 def registry() -> ToolRegistry:
     return build_default_registry()
+
+
+# --- PostgreSQL ------------------------------------------------------------------------
+# Tests only ever use this separate database, never the demo database.
+TEST_DATABASE = "ai_workflow_test"
+
+
+@pytest.fixture
+def test_db_url() -> str:
+    url = get_settings().database_url
+    if not url:
+        pytest.skip("DATABASE_URL is not set; PostgreSQL tests skipped")
+    return make_url(url).set(database=TEST_DATABASE).render_as_string(hide_password=False)
+
+
+async def _wipe(url: str) -> None:
+    assert make_url(url).database == TEST_DATABASE  # never empty any other database
+    engine = create_async_engine(url)
+    async with engine.begin() as conn:
+        await conn.execute(text(
+            "TRUNCATE workflow_runs, approvals, audit_events, checkpoints, checkpoint_blobs, checkpoint_writes"
+        ))
+    await engine.dispose()
+
+
+@pytest.fixture
+def wipe():
+    """`await wipe(test_db_url)` empties the test database (tables must exist)."""
+    return _wipe

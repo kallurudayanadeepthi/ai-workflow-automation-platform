@@ -56,6 +56,10 @@ class Policy(BaseModel):
     requires_delivery: bool
     approval_required_above_amount: Decimal
     max_replacements_per_order: int
+    restocking_fee_percent: Decimal = Field(
+        default=Decimal("0"),
+        description="Fee deducted from refunds when the customer simply changed their mind",
+    )
     summary: str
 
 
@@ -92,6 +96,35 @@ class Notification(BaseModel):
     message: str
     status: Literal["sent"]
     sent_at: datetime
+
+
+class RefundRequest(BaseModel):
+    """What a caller sends to issue a refund."""
+
+    order_id: str
+    amount: Decimal = Field(gt=0)
+    currency: str
+    reason: str = Field(min_length=3, max_length=200)
+    idempotency_key: str = Field(
+        min_length=8,
+        max_length=100,
+        description="Unique per refund attempt. Repeating a key returns the original refund.",
+    )
+
+
+class Refund(BaseModel):
+    refund_id: str
+    order_id: str
+    amount: Decimal
+    currency: str
+    reason: str
+    status: Literal["processed"]
+    idempotency_key: str
+    created_at: datetime
+    already_existed: bool = Field(
+        default=False,
+        description="True when this idempotency key was used before and the original refund was returned.",
+    )
 
 
 # ---------------------------------------------------------------------------

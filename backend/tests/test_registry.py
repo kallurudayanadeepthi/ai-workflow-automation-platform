@@ -22,6 +22,9 @@ EXPECTED_TOOLS = {
     "check_replacement_eligibility",
     "create_replacement",
     "send_customer_notification",
+    "check_refund_eligibility",
+    "calculate_refund_amount",
+    "issue_refund",
     "get_employee",
     "get_payroll_record",
     "get_salary_structure_for_month",
@@ -54,7 +57,11 @@ def test_every_tool_is_fully_described(registry):
 
 def test_only_writes_carry_risk(registry):
     risky = {spec.name: spec.risk_level for spec in registry.all() if spec.risk_level != "low"}
-    assert risky == {"create_replacement": "high", "send_customer_notification": "medium"}
+    assert risky == {
+        "create_replacement": "high",
+        "issue_refund": "high",
+        "send_customer_notification": "medium",
+    }
 
 
 def test_describe_filters_by_permission(registry):
