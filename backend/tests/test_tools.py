@@ -15,6 +15,10 @@ from app.registry.base import ToolContext, ToolExecutionError, ToolInputError
 pytestmark = pytest.mark.anyio
 
 
+# Who owns each demo order (get_order refuses other customers' orders).
+OWNER = {"ORD-1001": "C001", "ORD-1002": "C002", "ORD-1003": "C003", "ORD-1004": "C001"}
+
+
 async def run(registry, ctx, name, **inputs):
     return await registry.get(name).run(inputs, ctx)
 
@@ -23,10 +27,11 @@ async def run(registry, ctx, name, **inputs):
 
 
 async def eligibility_for(registry, ctx, order_id, reason="damaged_on_arrival"):
-    order = await run(registry, ctx, "get_order", order_id=order_id)
-    policy = await run(
+    order = await run(registry, ctx, "get_order", order_id=order_id, customer_id=OWNER[order_id])
+    lookup = await run(
         registry, ctx, "get_policy", policy_type="replacement", category=order["category"]
     )
+    policy = lookup["policy"]
     return await run(
         registry, ctx, "check_replacement_eligibility", order=order, policy=policy, reason=reason
     )

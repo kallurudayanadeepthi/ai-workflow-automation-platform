@@ -20,9 +20,10 @@ from pydantic import BaseModel, Field
 from app.mock_enterprise.models import Order, Policy, Refund
 
 from ..base import ToolContext, ToolExecutionError, tool
-from .common import call_api
+from .common import Check, CustomerReason, call_api, explain
+from .support_tools import policy_checks
 
-ReturnReason = Literal["damaged_on_arrival", "defective", "changed_mind"]
+ReturnReason = CustomerReason
 
 CENT = Decimal("0.01")
 
@@ -31,35 +32,31 @@ def _money(value: Decimal, currency: str = "INR") -> str:
     return f"{currency} {value:,.2f}"
 
 
-class Check(BaseModel):
-    check: str
-    passed: bool
-    detail: str
-
-
 # --- check_refund_eligibility (business rule) -------------------------------------
 
 
 class RefundEligibilityInput(BaseModel):
     order: Order
-    policy: Policy
+    policy: Policy | None = Field(description="The policy from get_policy ($s2.output.policy); null if none")
     reason: ReturnReason = Field(description="Why the customer wants their money back")
 
 
 class RefundEligibility(BaseModel):
     order_id: str
-    policy_id: str
+    policy_id: str | None
     reason: ReturnReason
     eligible: bool
     days_since_delivery: int | None
     checks: list[Check]
+    explanation: str = Field(description="Plain-language decision that can be sent to the customer")
 
 
 @tool(
     name="check_refund_eligibility",
     description=(
-        "Apply the refund policy to an order: checks the policy applies, the item was "
-        "delivered, the return window, the reason, and that the order was not refunded before."
+        "Apply the refund policy to an order: checks a policy exists and applies, the item was "
+        "delivered, the return window, the reason, and that the order was not refunded before. "
+        "explanation is a customer-ready sentence about the decision."
     ),
     domain="customer_support",
     permission="refunds:evaluate",
@@ -68,35 +65,7 @@ class RefundEligibility(BaseModel):
 )
 async def check_refund_eligibility(args: RefundEligibilityInput, ctx: ToolContext) -> RefundEligibility:
     order, policy = args.order, args.policy
-    checks: list[Check] = []
-
-    checks.append(Check(
-        check="policy_applies",
-        passed=policy.policy_type == "refund" and policy.category == order.category,
-        detail=f"{policy.policy_id} is a {policy.policy_type} policy for {policy.category}; "
-               f"the order is {order.category}",
-    ))
-
-    if policy.requires_delivery:
-        checks.append(Check(
-            check="delivered",
-            passed=order.status == "delivered" and order.delivery_date is not None,
-            detail=f"Order status is '{order.status}'",
-        ))
-
-    days = (ctx.today - order.delivery_date).days if order.delivery_date else None
-    checks.append(Check(
-        check="within_window",
-        passed=days is not None and 0 <= days <= policy.window_days,
-        detail=(f"Delivered {days} days ago; refund window is {policy.window_days} days"
-                if days is not None else "No delivery date yet"),
-    ))
-
-    checks.append(Check(
-        check="reason_allowed",
-        passed=args.reason in policy.eligible_reasons,
-        detail=f"Reason '{args.reason}'; allowed: {', '.join(policy.eligible_reasons)}",
-    ))
+    checks, days = policy_checks("refund", order, policy, args.reason, ctx)
 
     previous = await call_api(ctx, "GET", f"/mock/crm/orders/{order.order_id}/refunds")
     checks.append(Check(
@@ -104,15 +73,17 @@ async def check_refund_eligibility(args: RefundEligibilityInput, ctx: ToolContex
         passed=not previous,
         detail=("No earlier refund" if not previous
                 else f"Already refunded: {', '.join(r['refund_id'] for r in previous)}"),
+        customer_message="This order has already been refunded.",
     ))
 
     return RefundEligibility(
         order_id=order.order_id,
-        policy_id=policy.policy_id,
+        policy_id=policy.policy_id if policy else None,
         reason=args.reason,
         eligible=all(c.passed for c in checks),
         days_since_delivery=days,
         checks=checks,
+        explanation=explain("refund", order.order_id, order.product_name, checks),
     )
 
 
@@ -121,7 +92,7 @@ async def check_refund_eligibility(args: RefundEligibilityInput, ctx: ToolContex
 
 class RefundAmountInput(BaseModel):
     order: Order
-    policy: Policy
+    policy: Policy = Field(description="The policy from get_policy ($s2.output.policy)")
     eligibility: RefundEligibility
 
 

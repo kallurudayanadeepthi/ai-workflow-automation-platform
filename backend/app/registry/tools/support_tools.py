@@ -4,6 +4,11 @@ Most tools fetch data from the CRM API. check_replacement_eligibility is
 different: it is pure business logic (no HTTP, no AI), so the decision
 "may this customer get a replacement?" is deterministic and testable.
 
+Business outcomes are results, not errors: "we have no refund policy for
+furniture" or "not eligible" end the workflow normally with an explanation
+the customer can be sent. Errors are kept for real failures (the CRM is
+down) and for refusals (an order that belongs to another customer).
+
 Note: these tools reuse the mock CRM's data models to keep the project
 small. In a real integration you would define your own models here, so
 a change in the vendor's API cannot silently change your contracts.
@@ -17,9 +22,10 @@ from pydantic import BaseModel, Field
 from app.mock_enterprise.models import Notification, Order, Policy, Replacement
 
 from ..base import ToolContext, ToolExecutionError, tool
-from .common import SafeId, call_api
+from .common import Check, CustomerReason, SafeId, allowed_reasons_text, call_api, explain
 
-ReplacementReason = Literal["damaged_on_arrival", "defective", "changed_mind"]
+ReplacementReason = CustomerReason
+EligibilityCheck = Check  # kept for readability in this module
 
 
 # --- find_customer_order ----------------------------------------------------
@@ -63,18 +69,30 @@ async def find_customer_order(args: FindOrderInput, ctx: ToolContext) -> Order:
 
 class OrderRef(BaseModel):
     order_id: SafeId = Field(description="Order ID", examples=["ORD-1001"])
+    customer_id: SafeId = Field(
+        description="The customer the request is about; the order must belong to them", examples=["C001"]
+    )
 
 
 @tool(
     name="get_order",
-    description="Get one order by its order ID (product, price, status, delivery date).",
+    description=(
+        "Get one of the customer's orders by its order ID (product, price, status, delivery date). "
+        "Refuses orders that belong to a different customer."
+    ),
     domain="customer_support",
     permission="orders:read",
     risk_level="low",
     idempotent=True,
 )
 async def get_order(args: OrderRef, ctx: ToolContext) -> Order:
-    return await call_api(ctx, "GET", f"/mock/crm/orders/{args.order_id}")
+    order = Order.model_validate(await call_api(ctx, "GET", f"/mock/crm/orders/{args.order_id}"))
+    if order.customer_id != args.customer_id:
+        # Same message as a missing order: do not reveal that the order exists.
+        raise ToolExecutionError(
+            f"Customer {args.customer_id} has no order {args.order_id}", retryable=False
+        )
+    return order
 
 
 # --- get_policy ---------------------------------------------------------------
@@ -89,26 +107,89 @@ class PolicyQuery(BaseModel):
     )
 
 
+class PolicyLookup(BaseModel):
+    found: bool = Field(description="False when the company has no such policy for this category")
+    policy_type: str
+    category: str
+    policy: Policy | None = Field(description="Pass this to the eligibility check, e.g. $s2.output.policy")
+
+
 @tool(
     name="get_policy",
-    description="Get the company policy for a request type (replacement or refund) and product category.",
+    description=(
+        "Look up the company policy for a request type (replacement or refund) and product category. "
+        "found is false when no policy covers that category (the eligibility check then says no)."
+    ),
     domain="customer_support",
     permission="policies:read",
     risk_level="low",
     idempotent=True,
 )
-async def get_policy(args: PolicyQuery, ctx: ToolContext) -> Policy:
+async def get_policy(args: PolicyQuery, ctx: ToolContext) -> PolicyLookup:
     policies = await call_api(
         ctx,
         "GET",
         "/mock/crm/policies",
         params={"policy_type": args.policy_type, "category": args.category},
     )
-    if not policies:
-        raise ToolExecutionError(
-            f"No {args.policy_type} policy for category '{args.category}'", retryable=False
-        )
-    return policies[0]
+    return PolicyLookup(
+        found=bool(policies),
+        policy_type=args.policy_type,
+        category=args.category,
+        policy=policies[0] if policies else None,
+    )
+
+
+def policy_checks(
+    kind: Literal["replacement", "refund"], order: Order, policy: Policy | None, reason: str, ctx: ToolContext
+) -> tuple[list[Check], int | None]:
+    """The checks shared by refunds and replacements. Returns (checks, days since delivery)."""
+    days = (ctx.today - order.delivery_date).days if order.delivery_date else None
+    if policy is None:
+        return [Check(
+            check="policy_exists",
+            passed=False,
+            detail=f"No {kind} policy for category '{order.category}'",
+            customer_message=f"We do not offer {kind}s for {order.category} products.",
+        )], days
+
+    checks = [Check(
+        check="policy_applies",
+        passed=policy.policy_type == kind and policy.category == order.category,
+        detail=f"{policy.policy_id} is a {policy.policy_type} policy for {policy.category}; "
+               f"the order is {order.category}",
+        customer_message=f"Our {kind} policy does not cover {order.category} products.",
+    )]
+
+    delivered = order.status == "delivered" and order.delivery_date is not None
+    if policy.requires_delivery:
+        checks.append(Check(
+            check="delivered",
+            passed=delivered,
+            detail=f"Order status is '{order.status}'",
+            customer_message=f"Your order has not been delivered yet (current status: {order.status}).",
+        ))
+
+    window = f"refund window is {policy.window_days} days" if kind == "refund" else f"window is {policy.window_days} days"
+    checks.append(Check(
+        check="within_window",
+        passed=days is not None and 0 <= days <= policy.window_days,
+        detail=f"Delivered {days} days ago; {window}" if days is not None else "No delivery date yet",
+        # When there is no delivery date the "delivered" check already explains it.
+        customer_message=(
+            f"Your order was delivered {days} days ago; a {kind} is only possible within "
+            f"{policy.window_days} days of delivery."
+            if days is not None else ""
+        ),
+    ))
+
+    checks.append(Check(
+        check="reason_allowed",
+        passed=reason in policy.eligible_reasons,
+        detail=f"Reason '{reason}'; allowed: {', '.join(policy.eligible_reasons)}",
+        customer_message=allowed_reasons_text(policy.eligible_reasons),
+    ))
+    return checks, days
 
 
 # --- check_replacement_eligibility (business rule) ---------------------------
@@ -116,32 +197,28 @@ async def get_policy(args: PolicyQuery, ctx: ToolContext) -> Policy:
 
 class EligibilityInput(BaseModel):
     order: Order
-    policy: Policy
+    policy: Policy | None = Field(description="The policy from get_policy ($s2.output.policy); null if none")
     reason: ReplacementReason = Field(description="Why the customer wants a replacement")
-
-
-class EligibilityCheck(BaseModel):
-    check: str
-    passed: bool
-    detail: str
 
 
 class EligibilityDecision(BaseModel):
     order_id: str
-    policy_id: str
+    policy_id: str | None
     eligible: bool
     requires_approval: bool = Field(
         description="True when eligible but the order value is above the policy's approval threshold"
     )
     days_since_delivery: int | None
     checks: list[EligibilityCheck]
+    explanation: str = Field(description="Plain-language decision that can be sent to the customer")
 
 
 @tool(
     name="check_replacement_eligibility",
     description=(
-        "Apply the replacement policy to an order: checks category, delivery status, the "
-        "return window and the reason, and says whether supervisor approval is needed."
+        "Apply the replacement policy to an order: checks a policy exists and applies, delivery status, "
+        "the return window and the reason, and says whether supervisor approval is needed. "
+        "explanation is a customer-ready sentence about the decision."
     ),
     domain="customer_support",
     permission="replacements:evaluate",
@@ -152,58 +229,17 @@ async def check_replacement_eligibility(
     args: EligibilityInput, ctx: ToolContext
 ) -> EligibilityDecision:
     order, policy = args.order, args.policy
-    checks: list[EligibilityCheck] = []
-
-    applies = policy.policy_type == "replacement" and policy.category == order.category
-    checks.append(
-        EligibilityCheck(
-            check="policy_applies",
-            passed=applies,
-            detail=f"{policy.policy_id} is a {policy.policy_type} policy for {policy.category}; "
-            f"the order is {order.category}",
-        )
-    )
-
-    delivered = order.status == "delivered" and order.delivery_date is not None
-    if policy.requires_delivery:
-        checks.append(
-            EligibilityCheck(
-                check="delivered",
-                passed=delivered,
-                detail=f"Order status is '{order.status}'",
-            )
-        )
-
-    days = (ctx.today - order.delivery_date).days if order.delivery_date else None
-    checks.append(
-        EligibilityCheck(
-            check="within_window",
-            passed=days is not None and 0 <= days <= policy.window_days,
-            detail=(
-                f"Delivered {days} days ago; window is {policy.window_days} days"
-                if days is not None
-                else "No delivery date yet"
-            ),
-        )
-    )
-
-    checks.append(
-        EligibilityCheck(
-            check="reason_allowed",
-            passed=args.reason in policy.eligible_reasons,
-            detail=f"Reason '{args.reason}'; allowed: {', '.join(policy.eligible_reasons)}",
-        )
-    )
-
+    checks, days = policy_checks("replacement", order, policy, args.reason, ctx)
     eligible = all(c.passed for c in checks)
-    threshold: Decimal = policy.approval_required_above_amount
+    threshold: Decimal | None = policy.approval_required_above_amount if policy else None
     return EligibilityDecision(
         order_id=order.order_id,
-        policy_id=policy.policy_id,
+        policy_id=policy.policy_id if policy else None,
         eligible=eligible,
-        requires_approval=eligible and order.total_amount > threshold,
+        requires_approval=eligible and threshold is not None and order.total_amount > threshold,
         days_since_delivery=days,
         checks=checks,
+        explanation=explain("replacement", order.order_id, order.product_name, checks),
     )
 
 

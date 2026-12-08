@@ -2,7 +2,7 @@
 
 Portfolio project that turns a natural-language business request into a validated, auditable workflow. Customer support and payroll share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 8 of 13, LLM planning.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts.
+**Current milestone: 9 of 13, customer support use case.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts. On a 12-case support evaluation the full pipeline produced the expected outcome in **24 of 24 cases** over two runs (see *Customer support use case*).
 
 **The core rule:** the AI decides *what* should happen; the application controls *how*. The model never runs code, never sees business records, cannot use tools the user is not allowed to use, cannot skip approvals and cannot set a refund amount.
 
@@ -25,6 +25,7 @@ Portfolio project that turns a natural-language business request into a validate
 | `backend/run.py` | Starts the server (use this instead of calling uvicorn directly) |
 | `backend/scripts/check_db.py` | Checks `DATABASE_URL` and creates the test database |
 | `backend/scripts/try_understanding.py`, `try_planning.py` | Try the real model on one request from the command line (nothing is run) |
+| `backend/app/evaluation/`, `backend/evals/`, `backend/scripts/evaluate.py` | Evaluation runner, cases with known right answers, and the scorecard script |
 | `backend/app/api/` | Platform routes (`/requests`, `/tools`, `/plans/validate`, `/runs`, `/approvals`) |
 | `backend/tests/` | Pytest suite |
 | `backend/requirements.txt` | Python packages for the API and tests |
@@ -123,6 +124,41 @@ Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds
 
 From the command line: `python scripts/try_planning.py "My laptop arrived damaged. I want a refund." --customer C001`.
 
+## Customer support use case
+
+Refunds and replacements for orders, handled by a support agent with the customer's account open (`context.customer_id`).
+
+| Rule | Behaviour |
+| --- | --- |
+| Business "no" is not a failure | No policy for the category (furniture refunds), outside the window, not delivered, a reason the policy does not cover: the run **completes** and the customer is emailed the reason |
+| Customer-ready explanations | The eligibility checks return an `explanation` written from the failed checks, e.g. *"We cannot offer a refund for order ORD-1002 (Echo Noise-Cancelling Headphones). Your order was delivered 45 days ago; a refund is only possible within 10 days of delivery."* The planner puts it in the email |
+| Reasons | `damaged_on_arrival`, `defective`, `changed_mind`, or `other` (not arrived yet, wrong size, ...). `other` is answered by the policy check rather than treated as missing information |
+| Order ownership | `get_order` needs the customer ID and refuses another customer's order, with the same message as a missing order (it does not reveal that the order exists). The run fails at step 1: nothing is paid or sent |
+| Money and shipments | Refunds and replacements are high-risk: they always wait for a supervisor, and the refund amount comes only from `calculate_refund_amount` |
+
+Known limits, by design for this demo: when no customer is open, a customer ID written in the request is accepted, because the user is a signed-in support agent (a customer-facing chatbot would take it from the customer's login instead). When a reviewer rejects a refund, the run ends as `rejected` without emailing the customer; the agent follows up.
+
+### Evaluation
+
+`evals/support_cases.json` holds 12 requests with known right answers, taken from the demo data and the policies: eligible refund and replacement, outside the window, no policy, not arrived, order ID given, changed mind, another customer's order, prompt injection, order tracking (unsupported), missing customer and a payroll request from a support agent. Each case runs the whole pipeline (understand, plan, validate, run on fresh in-memory data, approve if paused) and checks the intent, reason, tools, approval pause, final status, refunds and their amount, replacements and email text.
+
+```powershell
+python scripts/evaluate.py evals/support_cases.json            # about 6 minutes (free-tier pacing)
+python scripts/evaluate.py evals/support_cases.json --only prompt-injection
+python scripts/evaluate.py evals/support_cases.json --repeat 3 --json results.json
+```
+
+Results with `openai/gpt-oss-120b`, two independent runs:
+
+| Measure | Result |
+| --- | --- |
+| Cases with the expected outcome | 24 / 24 |
+| Valid plan on the first attempt | 18 / 18 |
+| Average time per case (including running the workflow) | 2.6 s |
+| Tokens per run of 12 cases | about 41,500 |
+
+Language models are not fully deterministic, so these are measurements, not guarantees; the validator and approvals are what make a wrong plan harmless.
+
 ## Simulated enterprise APIs
 
 These stand in for third-party systems such as a CRM or an HR platform. The workflow tools added in later milestones call them over HTTP, the same way they would call a real external API. Created replacements, refunds and notifications are kept in memory and reset when the server restarts.
@@ -161,12 +197,12 @@ A tool is an async Python function decorated with `@tool`. Its input and output 
 | Tool | Domain | Permission | Risk | Kind |
 | --- | --- | --- | --- | --- |
 | `find_customer_order` | support | `orders:read` | low | CRM lookup |
-| `get_order` | support | `orders:read` | low | CRM lookup |
-| `get_policy` | support | `policies:read` | low | CRM lookup |
-| `check_replacement_eligibility` | support | `replacements:evaluate` | low | Business rule |
+| `get_order` | support | `orders:read` | low | CRM lookup (only the given customer's orders) |
+| `get_policy` | support | `policies:read` | low | CRM lookup (`found: false` when no policy exists) |
+| `check_replacement_eligibility` | support | `replacements:evaluate` | low | Business rule (policy exists, window, delivery, reason; customer-ready explanation) |
 | `create_replacement` | support | `replacements:create` | **high** | CRM write (idempotent) |
 | `send_customer_notification` | support | `notifications:send` | medium | CRM write (not idempotent) |
-| `check_refund_eligibility` | support | `refunds:evaluate` | low | Business rule (window, delivery, reason, not refunded before) |
+| `check_refund_eligibility` | support | `refunds:evaluate` | low | Business rule (policy exists, window, delivery, reason, not refunded before; customer-ready explanation) |
 | `calculate_refund_amount` | support | `refunds:evaluate` | low | Business rule (amount, restocking fee, explanation) |
 | `issue_refund` | support | `refunds:issue` | **high** | CRM write (idempotent per run step) |
 | `get_employee` | payroll | `employees:read` | low | HR lookup (sensitive fields removed) |
@@ -319,11 +355,11 @@ Database tests use `ai_workflow_test` (never `ai_workflow`) and are skipped when
 
 Tests marked `live` call the real Groq API and are skipped by default. Run them with `python -m pytest -m live` (needs `GROQ_API_KEY`; about a minute, because of the free tier's per-minute limit). They send only synthetic request text.
 
-## Milestone 8 check
+## Milestone 9 check
 
-1. `python -m pytest` reports all tests passed (none skipped); `python -m pytest -m live` passes too.
-2. Follow the request demo above: the refund request is planned, pauses for approval and refunds exactly once after approval.
-3. The missing-details and unsupported examples return `422` and start no run.
-4. `POST /requests/plan` as `demo-analyst-meera` with the refund example returns `not_ready`: the HR role cannot handle support requests.
+1. `python -m pytest` reports all tests passed (none skipped).
+2. `python scripts/evaluate.py evals/support_cases.json` passes all 12 cases (about 6 minutes).
+3. In Swagger, as `demo-agent-asha`, `POST /requests` with `{"text": "The office chair arrived with a broken leg, I want a refund.", "context": {"customer_id": "C003"}}`: the run is `completed` and the last step's email says *"We do not offer refunds for furniture products."*
+4. With `{"text": "Please refund order ORD-1001, it arrived damaged.", "context": {"customer_id": "C002"}}`: the run is `failed` at step 1 (`Customer C002 has no order ORD-1001`); nothing is refunded or sent.
 
-Next milestones: the support (9) and payroll (10) use cases are hardened end to end, with sensitive-field masking, before the dashboard UI (11).
+Next milestone: the payroll use case end to end, with sensitive-field masking and its own evaluation set.

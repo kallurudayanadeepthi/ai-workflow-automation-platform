@@ -94,7 +94,9 @@ async def test_ineligible_order_takes_the_other_branch(engine):
     assert steps["s5"].status == "skipped" and "s4" in steps["s5"].skip_reason
     assert steps["s6"].status == "succeeded"
     # The reference inside the message text was replaced with the real order ID.
-    assert "order ORD-1002 is not eligible" in steps["s6"].output["message"]
+    message = steps["s6"].output["message"]
+    assert "We cannot offer a replacement for order ORD-1002" in message
+    assert "delivered 45 days ago" in message and "within 30 days" in message
     assert len(get_store().notifications) == 1
 
 

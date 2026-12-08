@@ -24,7 +24,7 @@ from app.llm.client import LLM, LLMError, LLMResponse
 from app.registry.base import Domain
 
 Intent = Literal["refund_request", "replacement_request", "payroll_discrepancy", "unsupported"]
-Reason = Literal["damaged_on_arrival", "defective", "changed_mind"]
+Reason = Literal["damaged_on_arrival", "defective", "changed_mind", "other"]
 
 INTENT_DOMAIN: dict[str, Domain] = {
     "refund_request": "customer_support",
@@ -114,7 +114,7 @@ class RequestUnderstanding(BaseModel):
             if d.order_id is None and d.product is None:
                 missing.append("order_id or product")
             if d.reason is None:
-                missing.append("reason (damaged_on_arrival, defective or changed_mind)")
+                missing.append("reason (why the customer wants this)")
         elif self.intent == "payroll_discrepancy":
             if d.employee_id is None:
                 missing.append("employee_id")
@@ -143,7 +143,8 @@ Extraction rules:
 - Only extract details that are stated in the request or the known context. Use null when unknown. Never invent IDs.
 - customer_id looks like C001, order_id like ORD-1001, employee_id like E102, month like 2025-12.
 - reason: damaged_on_arrival (arrived broken or damaged), defective (stopped working or faulty),
-  changed_mind (no longer wanted). Use null if no reason is given.
+  changed_mind (no longer wanted), other (any other stated reason, e.g. not arrived yet, wrong size or colour).
+  Use null only if no reason is given at all.
 - product: a short lowercase product word or phrase as stated, e.g. "laptop".
 - stated_days_since_purchase: a number of days only if the request states one.
 - month: if a month is named without a year, use the most recent such month that has already ended, relative to today's date.
@@ -164,7 +165,7 @@ UNDERSTANDING_SCHEMA: dict[str, Any] = {
         "customer_id": _NULLABLE_STRING,
         "order_id": _NULLABLE_STRING,
         "product": _NULLABLE_STRING,
-        "reason": {"type": ["string", "null"], "enum": ["damaged_on_arrival", "defective", "changed_mind", None]},
+        "reason": {"type": ["string", "null"], "enum": ["damaged_on_arrival", "defective", "changed_mind", "other", None]},
         "stated_days_since_purchase": {"type": ["integer", "null"]},
         "employee_id": _NULLABLE_STRING,
         "month": _NULLABLE_STRING,

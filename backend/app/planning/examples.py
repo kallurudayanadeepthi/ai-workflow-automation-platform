@@ -29,7 +29,7 @@ SUPPORT_REPLACEMENT_PLAN = {
             "purpose": "Apply the policy to the order",
             "inputs": {
                 "order": "$s1.output",
-                "policy": "$s2.output",
+                "policy": "$s2.output.policy",
                 "reason": "damaged_on_arrival",
             },
             "depends_on": ["s1", "s2"],
@@ -61,8 +61,8 @@ SUPPORT_REPLACEMENT_PLAN = {
             "inputs": {
                 "customer_id": "C001",
                 "channel": "email",
-                "message": "We are sorry: order $s1.output.order_id is not eligible for a "
-                "replacement under our policy. A support agent will contact you.",
+                "message": "We are sorry. $s3.output.explanation "
+                "Reply to this email if you have any questions.",
             },
             "depends_on": ["s3"],
             "condition": {"ref": "$s3.output.eligible", "operator": "equals", "value": False},
@@ -141,14 +141,14 @@ REFUND_PLAN = {
             "id": "s3",
             "tool": "check_refund_eligibility",
             "purpose": "Apply the refund policy to the order",
-            "inputs": {"order": "$s1.output", "policy": "$s2.output", "reason": "damaged_on_arrival"},
+            "inputs": {"order": "$s1.output", "policy": "$s2.output.policy", "reason": "damaged_on_arrival"},
             "depends_on": ["s1", "s2"],
         },
         {
             "id": "s4",
             "tool": "calculate_refund_amount",
             "purpose": "Calculate the refund and prepare it for review",
-            "inputs": {"order": "$s1.output", "policy": "$s2.output", "eligibility": "$s3.output"},
+            "inputs": {"order": "$s1.output", "policy": "$s2.output.policy", "eligibility": "$s3.output"},
             "depends_on": ["s3"],
             "condition": {"ref": "$s3.output.eligible", "operator": "equals", "value": True},
         },
@@ -178,8 +178,8 @@ REFUND_PLAN = {
             "inputs": {
                 "customer_id": "C001",
                 "channel": "email",
-                "message": "We are sorry: order $s1.output.order_id is not eligible for a refund "
-                "under our policy. A support agent will contact you.",
+                "message": "We are sorry. $s3.output.explanation "
+                "Reply to this email if you have any questions.",
             },
             "depends_on": ["s3"],
             "condition": {"ref": "$s3.output.eligible", "operator": "equals", "value": False},

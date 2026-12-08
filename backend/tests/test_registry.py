@@ -144,7 +144,7 @@ async def test_input_is_validated_before_the_tool_runs(registry, tool_ctx):
 @pytest.mark.anyio
 async def test_missing_record_is_not_retryable(registry, tool_ctx):
     with pytest.raises(ToolExecutionError) as caught:
-        await registry.get("get_order").run({"order_id": "ORD-9999"}, tool_ctx)
+        await registry.get("get_order").run({"order_id": "ORD-9999", "customer_id": "C001"}, tool_ctx)
     assert caught.value.retryable is False
     assert "ORD-9999" in str(caught.value)
 
@@ -155,7 +155,7 @@ async def test_server_errors_are_retryable(registry):
     transport = httpx.MockTransport(lambda request: httpx.Response(503))
     async with httpx.AsyncClient(transport=transport, base_url="http://flaky") as http:
         with pytest.raises(ToolExecutionError) as caught:
-            await registry.get("get_order").run({"order_id": "ORD-1001"}, ToolContext(http=http))
+            await registry.get("get_order").run({"order_id": "ORD-1001", "customer_id": "C001"}, ToolContext(http=http))
     assert caught.value.retryable is True
 
 
@@ -166,12 +166,12 @@ async def test_network_failures_are_retryable(registry):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(refuse), base_url="http://down") as http:
         with pytest.raises(ToolExecutionError) as caught:
-            await registry.get("get_order").run({"order_id": "ORD-1001"}, ToolContext(http=http))
+            await registry.get("get_order").run({"order_id": "ORD-1001", "customer_id": "C001"}, ToolContext(http=http))
     assert caught.value.retryable is True
 
 
 @pytest.mark.anyio
 async def test_outputs_are_plain_json(registry, tool_ctx):
-    output = await registry.get("get_order").run({"order_id": "ORD-1001"}, tool_ctx)
+    output = await registry.get("get_order").run({"order_id": "ORD-1001", "customer_id": "C001"}, tool_ctx)
     json.dumps(output)  # would fail on Decimal or date objects
     assert output["total_amount"] == "72000.00"

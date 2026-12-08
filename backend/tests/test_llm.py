@@ -155,7 +155,7 @@ async def test_missing_details_are_decided_by_rules():
     result = await understand_request(llm, "I want a refund", today=TODAY)
     assert not result.ready_to_plan
     assert result.missing_information == [
-        "customer_id", "order_id or product", "reason (damaged_on_arrival, defective or changed_mind)"
+        "customer_id", "order_id or product", "reason (why the customer wants this)"
     ]
 
 

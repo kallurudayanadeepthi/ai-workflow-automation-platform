@@ -21,14 +21,19 @@ REFUND_BODY = {"order_id": "ORD-1001", "amount": "72000.00", "currency": "INR",
                "reason": "damaged_on_arrival", "idempotency_key": "run_test:s5"}
 
 
+# Who owns each demo order (get_order refuses other customers' orders).
+OWNER = {"ORD-1001": "C001", "ORD-1002": "C002", "ORD-1003": "C003", "ORD-1004": "C001"}
+
+
 async def run(registry, ctx, name, **inputs):
     return await registry.get(name).run(inputs, ctx)
 
 
 async def proposal_for(registry, ctx, order_id, reason="damaged_on_arrival"):
     """s1 to s4 of the refund flow, chained by hand."""
-    order = await run(registry, ctx, "get_order", order_id=order_id)
-    policy = await run(registry, ctx, "get_policy", policy_type="refund", category=order["category"])
+    order = await run(registry, ctx, "get_order", order_id=order_id, customer_id=OWNER[order_id])
+    lookup = await run(registry, ctx, "get_policy", policy_type="refund", category=order["category"])
+    policy = lookup["policy"]
     eligibility = await run(registry, ctx, "check_refund_eligibility", order=order, policy=policy, reason=reason)
     if not eligibility["eligible"]:
         return eligibility, None
@@ -96,8 +101,8 @@ async def test_order_outside_refund_window(registry, tool_ctx):
 
 
 async def test_undelivered_order_is_not_refundable(registry, tool_ctx):
-    order = await run(registry, tool_ctx, "get_order", order_id="ORD-1003")  # furniture, still shipping
-    policy = await run(registry, tool_ctx, "get_policy", policy_type="refund", category="electronics")
+    order = await run(registry, tool_ctx, "get_order", order_id="ORD-1003", customer_id="C003")  # furniture, shipping
+    policy = (await run(registry, tool_ctx, "get_policy", policy_type="refund", category="electronics"))["policy"]
     result = await run(registry, tool_ctx, "check_refund_eligibility", order=order, policy=policy,
                        reason="damaged_on_arrival")
     failed = {c["check"] for c in result["checks"] if not c["passed"]}
@@ -113,8 +118,8 @@ async def test_already_refunded_order_is_not_eligible(registry, tool_ctx):
 
 
 async def test_amount_cannot_be_calculated_for_ineligible_order(registry, tool_ctx):
-    order = await run(registry, tool_ctx, "get_order", order_id="ORD-1002")
-    policy = await run(registry, tool_ctx, "get_policy", policy_type="refund", category="electronics")
+    order = await run(registry, tool_ctx, "get_order", order_id="ORD-1002", customer_id="C002")
+    policy = (await run(registry, tool_ctx, "get_policy", policy_type="refund", category="electronics"))["policy"]
     eligibility = await run(registry, tool_ctx, "check_refund_eligibility", order=order, policy=policy,
                             reason="defective")
     with pytest.raises(ToolExecutionError, match="not eligible"):
