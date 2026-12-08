@@ -66,6 +66,37 @@ class WorkflowRun(BaseModel):
     goal: str
     domain: str
     role: str
+    created_at: str
+    updated_at: str
     stages: list[list[str]]
     steps: list[StepRun]
     events: list[RunEvent]
+    plan: dict[str, Any] = Field(description="The validated plan this run executed")
+
+    def summary(self) -> "RunSummary":
+        counts: dict[str, int] = {}
+        for step in self.steps:
+            counts[step.status] = counts.get(step.status, 0) + 1
+        return RunSummary(
+            run_id=self.run_id,
+            status=self.status,
+            goal=self.goal,
+            domain=self.domain,
+            role=self.role,
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+            step_counts=counts,
+        )
+
+
+class RunSummary(BaseModel):
+    """One line of run history (no step details)."""
+
+    run_id: str
+    status: RunStatus
+    goal: str
+    domain: str
+    role: str
+    created_at: str
+    updated_at: str
+    step_counts: dict[str, int]

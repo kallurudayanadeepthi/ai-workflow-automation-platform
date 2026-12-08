@@ -2,7 +2,7 @@
 
 Portfolio project that will turn a natural-language business request into a validated, auditable workflow. Customer support and payroll will share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 5 of 13, workflow engine.** The backend validates a plan (a JSON list of tool steps) and runs it with one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. Runs live in memory for now; there is no database, approval flow or LLM yet.
+**Current milestone: 6 of 13, PostgreSQL persistence.** The backend validates a plan (a JSON list of tool steps) and runs it with one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. Runs, audit events and engine checkpoints are stored in PostgreSQL and survive restarts. There is no approval flow or LLM yet.
 
 ## Layout
 
@@ -16,7 +16,10 @@ Portfolio project that will turn a natural-language business request into a vali
 | `backend/app/planning/` | Plan format (`models.py`), validator (`validator.py`), example plans (`examples.py`) |
 | `backend/app/security/` | Roles and their permissions |
 | `backend/app/engine/` | Workflow engine (`graph.py`), run records (`models.py`), reference resolution (`references.py`) |
+| `backend/app/db/` | Tables (`models.py`), run stores (`store.py`), PostgreSQL startup (`setup.py`) |
 | `backend/app/config.py` | Settings read from environment variables or `backend/.env` |
+| `backend/run.py` | Starts the server (use this instead of calling uvicorn directly) |
+| `backend/scripts/check_db.py` | Checks `DATABASE_URL` and creates the test database |
 | `backend/app/api/` | Platform routes (`/tools`, `/plans/validate`, `/runs`) |
 | `backend/tests/` | Pytest suite |
 | `backend/requirements.txt` | Python packages for the API and tests |
@@ -27,7 +30,7 @@ Portfolio project that will turn a natural-language business request into a vali
 
 - Python 3.12
 - Node.js 20 or newer
-- PostgreSQL (used from a later milestone; any recent version works)
+- PostgreSQL 16 or newer, with an empty database named `ai_workflow`
 - A free Groq API key from [console.groq.com](https://console.groq.com/keys)
 
 ## Configure
@@ -43,10 +46,13 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --port 8000
+python scripts/check_db.py
+python run.py
 ```
 
-Open [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health). You should see JSON with `"status": "ok"`. Interactive docs are at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+`check_db.py` confirms the database connection and creates a separate `ai_workflow_test` database for the test suite. `run.py` starts uvicorn with auto-reload and a `SelectorEventLoop`: psycopg's async mode does not work on Windows' default `ProactorEventLoop`, which uvicorn would otherwise pick when started without `--reload`.
+
+Open [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health). You should see `"status": "ok"` and `"storage": "postgresql"`. Without `DATABASE_URL` the app still starts, with `"storage": "memory"`, and keeps runs only until it stops. Interactive docs are at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 If PowerShell blocks the activate script, run this once in that terminal, then activate again:
 
@@ -167,7 +173,19 @@ START -> schedule --(ready steps)--> run_step x N (parallel) --+
 | Failure | After a step fails, no new steps start; waiting steps are marked skipped |
 | Approval | Steps that need approval are not run; the run ends as `awaiting_approval` (approve/resume comes in Milestone 7) |
 
-State is checkpointed by LangGraph after every step, keyed by run ID (in memory for now). `GET /runs/{run_id}` reads it back. The engine keeps one shared HTTP client, because creating a client per call costs about 250 ms.
+State is checkpointed by LangGraph after every step, keyed by run ID. The engine keeps one shared HTTP client, because creating a client per call costs about 250 ms.
+
+## Persistence
+
+| Table | Contents |
+| --- | --- |
+| `workflow_runs` | One row per run: goal, domain, role, status, the validated plan, the latest state of every step, timestamps |
+| `audit_events` | Append-only timeline: one row per event (step started, retried, succeeded, failed, skipped, awaiting approval), numbered per run |
+| `checkpoint*` | LangGraph's own tables (`AsyncPostgresSaver`): the engine state needed to resume a paused run |
+
+After each engine invocation the run is upserted and only new events are appended, so saving the same run twice never duplicates history. `GET /runs` lists history newest first (filters: `status`, `domain`, `limit`, `offset`); `GET /runs/{run_id}` returns one run with its timeline.
+
+Tables are created at startup with SQLAlchemy `create_all`. A longer-lived project would manage schema changes with Alembic migrations.
 
 ## Run the tests
 
@@ -177,12 +195,13 @@ From `backend` with the virtual environment active:
 python -m pytest
 ```
 
-## Milestone 5 check
+Database tests use `ai_workflow_test` (never `ai_workflow`) and are skipped when `DATABASE_URL` is not set.
 
-1. `python -m pytest` reports all tests passed.
-2. In `/docs`, `POST /runs` with the payroll example returns `"status": "completed"`, and step `s5` reports that E102 was underpaid by INR 14,100.00.
-3. The laptop replacement example returns `"status": "awaiting_approval"`: s1 to s3 succeeded, s4 is awaiting approval, s6 is skipped.
-4. The wrong-role example returns HTTP 422 and nothing runs.
-5. `GET /runs/{run_id}` returns a run created above.
+## Milestone 6 check
 
-Next milestone: PostgreSQL persistence for runs, checkpoints and the audit log.
+1. `python scripts/check_db.py` prints two `OK` lines.
+2. `python -m pytest` reports all tests passed (none skipped).
+3. Start the server with `python run.py`; `/health` shows `"storage": "postgresql"`.
+4. Run the payroll example with `POST /runs`, stop the server (Ctrl + C), start it again: `GET /runs` still lists the run and `GET /runs/{run_id}` returns its full timeline.
+
+Next milestone: human approval. A run paused at a high-risk step can be approved or rejected, and the engine resumes from its saved checkpoint.

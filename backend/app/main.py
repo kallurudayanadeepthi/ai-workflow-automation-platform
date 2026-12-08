@@ -1,29 +1,49 @@
 """FastAPI entry point for the workflow platform.
 
 Exposes a health check, the simulated enterprise APIs, the tool catalogue,
-plan validation and the workflow engine.
-Later milestones add planning and execution routes.
+plan validation, and workflow runs with their history.
+
+Start the server with `python run.py` (see run.py for why).
 """
 
-from contextlib import asynccontextmanager
+import logging
+from contextlib import AsyncExitStack, asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.memory import InMemorySaver
 
 from app.api import plans as plans_api
 from app.api import runs as runs_api
 from app.api import tools as tools_api
-from app.engine.graph import get_engine
+from app.config import get_settings
+from app.db.setup import open_postgres
+from app.db.store import InMemoryRunStore
+from app.engine.graph import build_engine
 from app.mock_enterprise import crm_api, hr_api
+from app.registry.registry import get_registry
 
+logger = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
-    yield
-    # On shutdown: close the engine's HTTP client if the engine was ever created.
-    if get_engine.cache_info().currsize:
-        await get_engine().aclose()
+async def lifespan(app: FastAPI):
+    """Runs once at startup (before `yield`) and once at shutdown (after it)."""
+    settings = get_settings()
+    async with AsyncExitStack() as stack:  # closes everything we open, in reverse order
+        if settings.database_url:
+            store, checkpointer = await stack.enter_async_context(open_postgres(settings.database_url))
+            app.state.storage = "postgresql"
+        else:
+            logger.warning("DATABASE_URL is not set: runs are kept in memory and lost on restart.")
+            store, checkpointer = InMemoryRunStore(), InMemorySaver()
+            app.state.storage = "memory"
+
+        engine = build_engine(settings, get_registry(), checkpointer=checkpointer, store=store)
+        stack.push_async_callback(engine.aclose)
+        app.state.engine = engine
+        logger.info("Workflow engine ready (storage: %s)", app.state.storage)
+        yield
 
 
 app = FastAPI(
@@ -54,6 +74,11 @@ app.include_router(runs_api.router)
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+def health(request: Request) -> dict[str, str]:
     """Return a small JSON payload when the API process is running."""
-    return {"status": "ok", "service": "ai-workflow-backend", "phase": "5"}
+    return {
+        "status": "ok",
+        "service": "ai-workflow-backend",
+        "phase": "6",
+        "storage": getattr(request.app.state, "storage", "not started"),
+    }

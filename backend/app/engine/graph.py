@@ -20,8 +20,10 @@ run_step  runs ONE step: fills in references, calls the tool through
 finish    sets the final run status.
 
 LangGraph saves the state after every step (a "checkpoint"), keyed by
-run ID. Milestone 6 stores checkpoints in PostgreSQL, and Milestone 7
-uses them to pause for approval and resume later.
+run ID, in PostgreSQL when it is configured. Milestone 7 uses checkpoints
+to pause for approval and resume later. After each invocation the run's
+latest state is also copied to the run store (workflow_runs and
+audit_events), which is what the history API reads.
 """
 
 import asyncio
@@ -30,7 +32,6 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import date
-from functools import lru_cache
 from typing import Annotated, Any, TypedDict
 
 import httpx
@@ -39,12 +40,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
-from app.config import get_settings
+from app.config import Settings
+from app.db.store import InMemoryRunStore, RunStore
 from app.planning.models import ValidatedPlan, ValidatedStep
 from app.registry.base import ToolContext, ToolError, ToolExecutionError
-from app.registry.registry import ToolRegistry, get_registry
+from app.registry.registry import ToolRegistry
 
-from .models import RunEvent, StepRun, WorkflowRun, now_iso
+from .models import RunEvent, RunSummary, StepRun, WorkflowRun, now_iso
 from .references import ReferenceResolutionError, condition_holds, resolve
 
 HttpFactory = Callable[[], httpx.AsyncClient]
@@ -89,6 +91,7 @@ class WorkflowEngine:
         http_factory: HttpFactory,
         *,
         checkpointer: BaseCheckpointSaver | None = None,
+        store: RunStore | None = None,
         max_attempts: int = 3,
         retry_base_delay: float = 0.5,
         step_timeout: float = 15.0,
@@ -97,6 +100,7 @@ class WorkflowEngine:
         self.registry = registry
         self.http_factory = http_factory
         self.checkpointer = checkpointer or InMemorySaver()
+        self.store = store or InMemoryRunStore()
         self.max_attempts = max_attempts
         self.retry_base_delay = retry_base_delay
         self.step_timeout = step_timeout
@@ -134,26 +138,35 @@ class WorkflowEngine:
             "status": "running",
         }
         await self.graph.ainvoke(initial, self._config(run_id))
-        run = await self.get(run_id)
-        assert run is not None
-        return run
+        return await self._save(run_id)
 
     async def get(self, run_id: str) -> WorkflowRun | None:
+        return await self.store.get(run_id)
+
+    async def list_runs(self, **filters: Any) -> list[RunSummary]:
+        return await self.store.list_runs(**filters)
+
+    async def _save(self, run_id: str) -> WorkflowRun:
+        """Copy the run's latest state from the checkpoint into the run store."""
         snapshot = await self.graph.aget_state(self._config(run_id))
-        if not snapshot.values:
-            return None
         values = snapshot.values
         plan = values["plan"]
-        return WorkflowRun(
+        events = values["events"]
+        run = WorkflowRun(
             run_id=values["run_id"],
             status=values["status"],
             goal=plan["goal"],
             domain=plan["domain"],
             role=plan["role"],
+            created_at=events[0]["at"],
+            updated_at=events[-1]["at"],
             stages=plan["stages"],
             steps=[values["steps"][s["id"]] for s in plan["steps"]],
-            events=values["events"],
+            events=events,
+            plan=plan,
         )
+        await self.store.save(run)
+        return run
 
     # --- graph ----------------------------------------------------------------
 
@@ -346,19 +359,26 @@ def _as_tool_error(exc: Exception, timeout: float) -> ToolError:
     return ToolExecutionError(f"Unexpected error: {exc}", retryable=False)
 
 
-# --- the engine used by the API ---------------------------------------------------
+# --- building the engine for the app -------------------------------------------------
 
 
-@lru_cache
-def get_engine() -> WorkflowEngine:
-    settings = get_settings()
+def build_engine(
+    settings: Settings,
+    registry: ToolRegistry,
+    *,
+    checkpointer: BaseCheckpointSaver,
+    store: RunStore,
+) -> WorkflowEngine:
+    """Create the engine the API uses (called once, at app startup)."""
 
     def http_factory() -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=settings.enterprise_api_base_url, timeout=10.0)
 
     return WorkflowEngine(
-        get_registry(),
+        registry,
         http_factory,
+        checkpointer=checkpointer,
+        store=store,
         max_attempts=settings.max_attempts,
         retry_base_delay=settings.retry_base_delay_seconds,
         step_timeout=settings.step_timeout_seconds,

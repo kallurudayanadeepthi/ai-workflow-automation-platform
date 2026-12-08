@@ -1,5 +1,7 @@
 """Shared test setup. pytest loads this file automatically."""
 
+import asyncio
+import sys
 from collections.abc import AsyncIterator
 
 import httpx
@@ -19,10 +21,14 @@ def client() -> TestClient:
     return TestClient(app)
 
 
+# psycopg's async mode needs a SelectorEventLoop; Windows defaults to Proactor.
+LOOP_OPTIONS = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+
+
 @pytest.fixture
-def anyio_backend() -> str:
+def anyio_backend():
     """Run async tests on asyncio (anyio's pytest plugin ships with FastAPI)."""
-    return "asyncio"
+    return ("asyncio", LOOP_OPTIONS)
 
 
 @pytest.fixture

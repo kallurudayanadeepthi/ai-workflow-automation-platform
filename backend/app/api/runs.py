@@ -10,15 +10,17 @@ from the signed-in (simulated) user instead.
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel
 
-from app.engine.graph import WorkflowEngine, get_engine
-from app.engine.models import WorkflowRun
+from app.engine.graph import WorkflowEngine
+from app.engine.models import RunStatus, RunSummary, WorkflowRun
 from app.planning.validator import validate_plan
+from app.registry.base import Domain
 from app.registry.registry import ToolRegistry, get_registry
 from app.security.roles import Role
 
+from .deps import get_engine
 from .plans import EXAMPLES
 
 router = APIRouter(prefix="/runs", tags=["Workflow runs"])
@@ -46,6 +48,18 @@ async def start_run(
             },
         )
     return await engine.start(result.plan)
+
+
+@router.get("", response_model=list[RunSummary])
+async def list_runs(
+    status_filter: RunStatus | None = Query(default=None, alias="status"),
+    domain: Domain | None = None,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    engine: WorkflowEngine = Depends(get_engine),
+) -> list[RunSummary]:
+    """Run history, newest first."""
+    return await engine.list_runs(limit=limit, offset=offset, status=status_filter, domain=domain)
 
 
 @router.get("/{run_id}", response_model=WorkflowRun)

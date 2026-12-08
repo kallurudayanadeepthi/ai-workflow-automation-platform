@@ -13,7 +13,8 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.engine.graph import WorkflowEngine, get_engine
+from app.api.deps import get_engine
+from app.engine.graph import WorkflowEngine
 from app.engine.references import ReferenceResolutionError, condition_holds, resolve
 from app.main import app
 from app.mock_enterprise.data_store import get_store, reset_store
