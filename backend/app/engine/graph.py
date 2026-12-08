@@ -89,6 +89,7 @@ class RunState(TypedDict):
     gate: str | None  # the step currently paused for approval, if any
     requested_by: str | None
     request_text: str | None
+    planning: dict[str, Any] | None
 
 
 class StepTask(TypedDict):
@@ -173,12 +174,15 @@ class WorkflowEngine:
         *,
         requested_by: str | None = None,
         request_text: str | None = None,
+        planning: dict[str, Any] | None = None,
     ) -> WorkflowRun:
         """Run a validated plan until it completes, fails or needs approval."""
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         started = f"Run started: {plan.goal}"
         if requested_by:
             started += f" (requested by {requested_by})"
+        if planning and planning.get("model"):
+            started += f"; plan written by {planning['model']} in {planning.get('attempts', 1)} attempt(s)"
         initial: RunState = {
             "run_id": run_id,
             "plan": plan.model_dump(mode="json"),
@@ -192,6 +196,7 @@ class WorkflowEngine:
             "gate": None,
             "requested_by": requested_by,
             "request_text": request_text,
+            "planning": planning,
         }
         await self.graph.ainvoke(initial, self._config(run_id))
         return await self._save(run_id)
@@ -259,6 +264,7 @@ class WorkflowEngine:
             plan=plan,
             requested_by=values.get("requested_by"),
             request_text=values.get("request_text"),
+            planning=values.get("planning"),
         )
         await self.store.save(run)
         return run

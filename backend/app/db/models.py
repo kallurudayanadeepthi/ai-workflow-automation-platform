@@ -41,6 +41,7 @@ class RunRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     requested_by: Mapped[str | None] = mapped_column(String(100))  # added in Milestone 7
     request_text: Mapped[str | None] = mapped_column(Text)  # added in Milestone 7
+    planning: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # added in Milestone 8
 
 
 class ApprovalRow(Base):

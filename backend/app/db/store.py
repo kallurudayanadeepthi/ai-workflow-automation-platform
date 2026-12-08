@@ -171,6 +171,7 @@ class PostgresRunStore:
             "updated_at": _to_datetime(run.updated_at),
             "requested_by": run.requested_by,
             "request_text": run.request_text,
+            "planning": run.planning,
         }
         upsert = insert(RunRow).values(**values)
         upsert = upsert.on_conflict_do_update(
@@ -219,6 +220,7 @@ class PostgresRunStore:
                 plan=row.plan,
                 requested_by=row.requested_by,
                 request_text=row.request_text,
+                planning=row.planning,
                 events=[
                     RunEvent(at=_to_iso(e.at), type=e.type, step_id=e.step_id, tool=e.tool, message=e.message)
                     for e in events

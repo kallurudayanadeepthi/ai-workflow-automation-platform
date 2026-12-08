@@ -1,8 +1,10 @@
 # AI Workflow Platform
 
-Portfolio project that will turn a natural-language business request into a validated, auditable workflow. Customer support and payroll will share one execution engine. This repository is a demonstration project, not a production system.
+Portfolio project that turns a natural-language business request into a validated, auditable workflow. Customer support and payroll share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 7 of 13, human approval.** The backend validates a plan (a JSON list of tool steps) and runs it with one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts. There is no LLM yet: plans are written by hand (Milestone 8 adds the planner).
+**Current milestone: 8 of 13, LLM planning.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts.
+
+**The core rule:** the AI decides *what* should happen; the application controls *how*. The model never runs code, never sees business records, cannot use tools the user is not allowed to use, cannot skip approvals and cannot set a refund amount.
 
 ## Layout
 
@@ -13,7 +15,8 @@ Portfolio project that will turn a natural-language business request into a vali
 | `backend/app/mock_enterprise/data/` | Synthetic JSON records (no real people or companies) |
 | `backend/app/registry/` | Tool definition format (`base.py`) and the registry (`registry.py`) |
 | `backend/app/registry/tools/` | Registered tools for customer support and HR/payroll |
-| `backend/app/planning/` | Plan format (`models.py`), validator (`validator.py`), example plans (`examples.py`) |
+| `backend/app/planning/` | Plan format (`models.py`), validator (`validator.py`), example plans (`examples.py`), request understanding (`understanding.py`), LLM planner (`planner.py`) |
+| `backend/app/llm/` | Groq client with structured outputs and retries, plus a scripted fake for tests (`client.py`) |
 | `backend/app/security/` | Roles and permissions (`roles.py`), demo sign-in (`auth.py`) |
 | `backend/app/approvals/` | Approval records (`models.py`) and the approval rules (`service.py`) |
 | `backend/app/engine/` | Workflow engine (`graph.py`), run records (`models.py`), reference resolution (`references.py`) |
@@ -21,7 +24,8 @@ Portfolio project that will turn a natural-language business request into a vali
 | `backend/app/config.py` | Settings read from environment variables or `backend/.env` |
 | `backend/run.py` | Starts the server (use this instead of calling uvicorn directly) |
 | `backend/scripts/check_db.py` | Checks `DATABASE_URL` and creates the test database |
-| `backend/app/api/` | Platform routes (`/tools`, `/plans/validate`, `/runs`, `/approvals`) |
+| `backend/scripts/try_understanding.py`, `try_planning.py` | Try the real model on one request from the command line (nothing is run) |
+| `backend/app/api/` | Platform routes (`/requests`, `/tools`, `/plans/validate`, `/runs`, `/approvals`) |
 | `backend/tests/` | Pytest suite |
 | `backend/requirements.txt` | Python packages for the API and tests |
 | `backend/.env.example` | Template for local settings (Groq key, database URL) |
@@ -36,7 +40,7 @@ Portfolio project that will turn a natural-language business request into a vali
 
 ## Configure
 
-Copy `backend/.env.example` to `backend/.env` and fill in your own values. `backend/.env` is git-ignored and must never be committed. If your database password contains `@`, `:`, `/`, `#` or `%`, URL-encode those characters in `DATABASE_URL` (for example `@` becomes `%40`).
+Copy `backend/.env.example` to `backend/.env` and fill in your own values. `backend/.env` is git-ignored and must never be committed. Optional settings (model, approval expiry, reasoning effort) are listed, commented out, in `.env.example`. If your database password contains `@`, `:`, `/`, `#` or `%`, URL-encode those characters in `DATABASE_URL` (for example `@` becomes `%40`).
 
 ## Run the backend
 
@@ -72,6 +76,52 @@ npm run dev
 ```
 
 Open the URL Vite prints (normally [http://localhost:5173](http://localhost:5173)). The page requests `/health` from the backend. Start the backend first, or the page will say the API is unreachable.
+
+## Natural-language requests
+
+```
+"My laptop arrived damaged..."  (+ context: customer C001, from the agent's screen)
+        │
+        ▼
+ 1. understand    LLM extracts intent and details; Python checks ID formats and what is missing
+        │          (unsupported, incomplete or out-of-role requests stop here: nothing is planned)
+        ▼
+ 2. plan          LLM writes a plan using only the tools the user's role may use,
+        │          guided by one hand-written example plan for the same kind of request
+        ▼
+ 3. validate      the same validator as for hand-written plans; if invalid, the errors go
+        │          back to the model ONCE for a repair; still invalid → nothing runs
+        ▼
+ 4. run           the engine runs the validated plan; high-risk steps wait for approval
+```
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /requests/plan` | Preview: what the AI understood, the validated plan and every attempt (time, tokens, errors). Runs nothing |
+| `POST /requests` | Understand, plan, validate and start the run. `422` with the reasons if no valid plan could be made |
+
+Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds what the user's screen already knows (the customer the agent has open, or an employee ID); it always wins over IDs claimed in the text.
+
+| Safeguard | How |
+| --- | --- |
+| Structured output | Groq's strict JSON-schema mode; the answer is validated again with Pydantic. The tool field only accepts the names of tools the user may use |
+| What the model sees | Only the request text, the allowed tools (about 4 KB) and one example plan. Never customer, order or payroll records |
+| Prompt injection | The request is wrapped in `<request>` tags it cannot close, and treated as data. Even a manipulated plan must pass the validator: high-risk tools always need approval, and `issue_refund` only accepts a proposal from `calculate_refund_amount` (`untrusted_input`) |
+| Malformed details | IDs and months that do not match our formats are dropped, never guessed; Python rules decide what is missing |
+| Model failures | Retries on rate limits, server errors and timeouts; then `503` (`llm_rate_limited`, `llm_unavailable`, `llm_not_configured`) or `502` (`llm_bad_response`). Nothing runs |
+| Audit | Each run stores a `planning` record: model, attempts, time, tokens, understood details and any rejected attempts with their validator errors |
+
+**Model:** `openai/gpt-oss-120b` on Groq (an open-weight model; Groq no longer offers Llama chat models on this key). Change it with `GROQ_MODEL`. Groq's free tier allows 8,000 tokens per minute and one request uses about 3,600 (understanding + planning, about 3 seconds with `LLM_REASONING_EFFORT=low`), so allow roughly 30 seconds between requests in a demo.
+
+### Request demo (Swagger)
+
+1. **Authorize** as `demo-agent-asha`. `POST /requests/plan`, example **refund** → `"status": "planned"`, a 7-step plan with `issue_refund` requiring approval; nothing runs.
+2. `POST /requests`, example **refund** → `201`, run `awaiting_approval`; `run.planning` shows the model, attempts and tokens.
+3. As `demo-supervisor-vikram`, approve it (see *Refund demo* below) → `completed`, exactly one refund.
+4. Examples **missing_details** and **unsupported** → `422`, nothing runs.
+5. As `demo-analyst-meera`, example **payroll** → `completed`; the `compare_salary_with_payroll` step lists the December 2025 salary difference for E102.
+
+From the command line: `python scripts/try_planning.py "My laptop arrived damaged. I want a refund." --customer C001`.
 
 ## Simulated enterprise APIs
 
@@ -248,7 +298,7 @@ Approval path:
 
 | Table | Contents |
 | --- | --- |
-| `workflow_runs` | One row per run: goal, domain, role, who requested it and their request text, status, the validated plan, the latest state of every step, timestamps |
+| `workflow_runs` | One row per run: goal, domain, role, who requested it and their request text, how the plan was made (`planning`), status, the validated plan, the latest state of every step, timestamps |
 | `approvals` | One row per paused step: the request, who asked, expiry, who decided, when and why, and when the run resumed (or why it could not) |
 | `audit_events` | Append-only timeline: one row per event (run started, step started, retried, succeeded, failed, skipped, approval requested, granted, rejected or expired, run finished), with the tool involved, numbered per run |
 | `checkpoint*` | LangGraph's own tables (`AsyncPostgresSaver`): the engine state needed to resume a paused run |
@@ -265,13 +315,15 @@ From `backend` with the virtual environment active:
 python -m pytest
 ```
 
-Database tests use `ai_workflow_test` (never `ai_workflow`) and are skipped when `DATABASE_URL` is not set.
+Database tests use `ai_workflow_test` (never `ai_workflow`) and are skipped when `DATABASE_URL` is not set. The language model is scripted in tests (`FakeLLM`), so the suite needs no network or API key.
 
-## Milestone 7 check
+Tests marked `live` call the real Groq API and are skipped by default. Run them with `python -m pytest -m live` (needs `GROQ_API_KEY`; about a minute, because of the free tier's per-minute limit). They send only synthetic request text.
 
-1. `python -m pytest` reports all tests passed (none skipped).
-2. Follow the refund demo above: the rejected run issues no refund; the approved run issues exactly one; a repeated approval returns `409`.
-3. Try deciding as `demo-agent-ravi` (`403`) or as the user who started the run (`403 own_request`).
-4. Start a refund run, stop the server while it waits for approval, start it again: `GET /approvals` still lists it and approving it completes the same run.
+## Milestone 8 check
 
-Next milestone: the Groq-powered planner. A natural-language request becomes a plan that goes through the same validator, engine and approvals.
+1. `python -m pytest` reports all tests passed (none skipped); `python -m pytest -m live` passes too.
+2. Follow the request demo above: the refund request is planned, pauses for approval and refunds exactly once after approval.
+3. The missing-details and unsupported examples return `422` and start no run.
+4. `POST /requests/plan` as `demo-analyst-meera` with the refund example returns `not_ready`: the HR role cannot handle support requests.
+
+Next milestones: the support (9) and payroll (10) use cases are hardened end to end, with sensitive-field masking, before the dashboard UI (11).

@@ -253,7 +253,9 @@ async def test_simultaneous_decisions_refund_once(api):
         decide(api, approval_id, headers=VIKRAM, decision="reject", comment="Not convinced"),
     )
     assert sorted(r.status_code for r in results) == [200, 409, 409]
-    assert len(refunds()) == 1
+    # Whichever decision reached the database first wins; the others change nothing.
+    [winner] = [r.json()["approval"] for r in results if r.status_code == 200]
+    assert len(refunds()) == (1 if winner["status"] == "approved" else 0)
 
 
 # --- expiry, failures and recovery ---------------------------------------------------------------

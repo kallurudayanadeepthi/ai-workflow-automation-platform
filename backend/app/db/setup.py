@@ -35,6 +35,8 @@ SCHEMA_UPGRADES = [
     # Milestone 7: runs record who asked, and the request in their words.
     "ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS requested_by VARCHAR(100)",
     "ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS request_text TEXT",
+    # Milestone 8: how the plan was made (LLM model, attempts, tokens).
+    "ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS planning JSONB",
 ]
 
 

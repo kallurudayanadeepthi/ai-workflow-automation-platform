@@ -9,6 +9,7 @@ from fastapi import Request
 
 from app.approvals.service import ApprovalService
 from app.engine.graph import WorkflowEngine
+from app.llm.client import LLM
 
 
 def get_engine(request: Request) -> WorkflowEngine:
@@ -17,3 +18,7 @@ def get_engine(request: Request) -> WorkflowEngine:
 
 def get_approvals(request: Request) -> ApprovalService:
     return request.app.state.approvals
+
+
+def get_llm(request: Request) -> LLM:
+    return request.app.state.llm

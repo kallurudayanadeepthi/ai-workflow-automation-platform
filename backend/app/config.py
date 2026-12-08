@@ -31,8 +31,17 @@ class Settings(BaseSettings):
     # How long a paused step waits for a human decision before it expires.
     approval_ttl_hours: float = 24.0
 
-    # Used from later milestones.
+    # Language model (Groq's OpenAI-compatible API). Only the request text,
+    # the allowed tools and example plans are sent; never business records.
     groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    llm_timeout_seconds: float = 30.0
+    llm_max_attempts: int = 3
+    # gpt-oss "thinks" before answering; low keeps planning fast and within
+    # the free tier's tokens-per-minute limit. Empty = the model's default.
+    llm_reasoning_effort: str = "low"
+
     database_url: str = ""
 
 

@@ -21,6 +21,7 @@ Order of checks in decide (each one stops the request):
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -71,8 +72,16 @@ class ApprovalService:
 
     # --- starting runs ------------------------------------------------------------
 
-    async def start_run(self, plan: ValidatedPlan, user: User, request_text: str | None = None) -> WorkflowRun:
-        run = await self.engine.start(plan, requested_by=user.user_id, request_text=request_text)
+    async def start_run(
+        self,
+        plan: ValidatedPlan,
+        user: User,
+        request_text: str | None = None,
+        planning: dict[str, Any] | None = None,
+    ) -> WorkflowRun:
+        run = await self.engine.start(
+            plan, requested_by=user.user_id, request_text=request_text, planning=planning
+        )
         await self._open_pending(run)
         return run
 

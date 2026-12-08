@@ -1,7 +1,8 @@
 """FastAPI entry point for the workflow platform.
 
 Exposes a health check, the simulated enterprise APIs, the tool catalogue,
-plan validation, workflow runs with their history, and human approvals.
+plan validation, workflow runs with their history, human approvals, and
+natural-language requests planned by the LLM.
 
 Start the server with `python run.py` (see run.py for why).
 """
@@ -16,6 +17,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.api import approvals as approvals_api
 from app.api import plans as plans_api
+from app.api import requests as requests_api
 from app.api import runs as runs_api
 from app.api import tools as tools_api
 from app.approvals.service import ApprovalService
@@ -23,6 +25,7 @@ from app.config import get_settings
 from app.db.setup import open_postgres
 from app.db.store import InMemoryRunStore
 from app.engine.graph import build_engine
+from app.llm.client import GroqClient
 from app.mock_enterprise import crm_api, hr_api
 from app.registry.registry import get_registry
 
@@ -48,7 +51,13 @@ async def lifespan(app: FastAPI):
         app.state.approvals = ApprovalService(
             engine, store, ttl=timedelta(hours=settings.approval_ttl_hours)
         )
-        logger.info("Workflow engine ready (storage: %s)", app.state.storage)
+
+        if not settings.groq_api_key:
+            logger.warning("GROQ_API_KEY is not set: /requests will answer 503 until it is.")
+        llm = GroqClient.from_settings(settings)
+        stack.push_async_callback(llm.aclose)
+        app.state.llm = llm
+        logger.info("Workflow engine ready (storage: %s, model: %s)", app.state.storage, llm.model)
         yield
 
 
@@ -78,6 +87,7 @@ app.include_router(tools_api.router)
 app.include_router(plans_api.router)
 app.include_router(runs_api.router)
 app.include_router(approvals_api.router)
+app.include_router(requests_api.router)
 
 
 @app.get("/health")
@@ -86,6 +96,6 @@ def health(request: Request) -> dict[str, str]:
     return {
         "status": "ok",
         "service": "ai-workflow-backend",
-        "phase": "7",
+        "phase": "8",
         "storage": getattr(request.app.state, "storage", "not started"),
     }

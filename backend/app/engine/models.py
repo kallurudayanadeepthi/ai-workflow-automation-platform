@@ -115,6 +115,9 @@ class WorkflowRun(BaseModel):
     plan: dict[str, Any] = Field(description="The validated plan this run executed")
     requested_by: str | None = Field(default=None, description="User who started the run")
     request_text: str | None = Field(default=None, description="The business request, in the user's words")
+    planning: dict[str, Any] | None = Field(
+        default=None, description="How the plan was made: by the LLM planner (model, attempts, tokens) or by hand"
+    )
 
     def summary(self) -> "RunSummary":
         counts: dict[str, int] = {}
