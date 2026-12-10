@@ -2,7 +2,7 @@
 
 import { expect, test } from '@playwright/test'
 
-import { previewExample, signInAs } from './helpers.ts'
+import { nav, previewExample, signInAs } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
   await signInAs(page, 'Arjun Sharma')
@@ -19,7 +19,7 @@ test('own pay check runs and finds the missing promotion arrears', async ({ page
   await expect(page.getByRole('heading', { name: 'Audit timeline' })).toBeVisible()
 
   // The run is listed under "My runs".
-  await page.getByRole('link', { name: 'My runs' }).click()
+  await nav(page).getByRole('link', { name: 'My runs' }).click()
   await expect(page.getByText('My December 2025 salary looks lower')).toBeVisible()
 })
 

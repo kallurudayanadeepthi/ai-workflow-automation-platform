@@ -3,7 +3,7 @@
 
 import { expect, test } from '@playwright/test'
 
-import { previewExample, signInAs, switchUser } from './helpers.ts'
+import { nav, previewExample, signInAs, switchUser } from './helpers.ts'
 
 test('refund waits for a supervisor and is paid only once', async ({ page }) => {
   await signInAs(page, 'Asha')
@@ -19,11 +19,12 @@ test('refund waits for a supervisor and is paid only once', async ({ page }) => 
     // An agent cannot approve: the page says who must decide.
     await expect(page.getByText('A reviewer with approval rights must decide.')).toBeVisible()
   }
-  await expect(page.getByRole('link', { name: 'Approvals' })).toHaveCount(0)
+  await expect(nav(page).getByRole('link', { name: 'Approvals' })).toHaveCount(0)
 
-  // Vikram, a supervisor, sees both waiting refunds.
+  // Vikram, a supervisor: the same run page now offers him the decision.
   await switchUser(page, 'Vikram (support supervisor)', 'Support supervisor')
-  await page.getByRole('link', { name: 'Approvals' }).click()
+  await expect(page.getByRole('link', { name: 'Review it in Approvals →' })).toBeVisible()
+  await nav(page).getByRole('link', { name: 'Approvals' }).click()
   const waiting = page.locator('article.approval-card.pending')
   await expect(waiting).toHaveCount(2)
   await expect(waiting.first()).toContainText('Requested by agent.asha')

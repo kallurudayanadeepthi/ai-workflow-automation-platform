@@ -13,9 +13,14 @@ export async function switchUser(page: Page, displayName: string, role: string) 
   await expect(page.locator('.role-line')).toContainText(role)
 }
 
+// The header's tabs. Pages can contain links with the same words ("Review it in Approvals →").
+export function nav(page: Page) {
+  return page.getByRole('navigation', { name: 'Main' })
+}
+
 // Fill the form from one of the example chips and preview the plan (nothing runs yet).
 export async function previewExample(page: Page, example: string) {
-  await page.getByRole('link', { name: 'New request' }).click()
+  await nav(page).getByRole('link', { name: 'New request' }).click()
   await page.getByRole('button', { name: example, exact: true }).click()
   await page.getByRole('button', { name: 'Preview plan' }).click()
 }
