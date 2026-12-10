@@ -4,6 +4,8 @@
 
 A talk track for interviews and screen-shares: what to click, what to say, and questions to expect.
 
+No time to run it live? Share the captioned recording instead: [`docs/media/refund-demo.mp4`](media/refund-demo.mp4) (about 2 minutes, no sound needed).
+
 ## Before you start
 
 - Backend running (`python run.py` in `backend`) and the dashboard (`npm run dev` in `frontend`), on a fresh server so order ORD-1001 has not been refunded yet. With PostgreSQL the mock CRM still resets on restart; past runs stay in the history.

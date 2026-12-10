@@ -14,6 +14,8 @@ FastAPI · LangGraph · PostgreSQL · React · an open-weight LLM on Groq.
 
 ---
 
+**▶ [Watch the 2-minute demo video](docs/media/refund-demo.mp4)**: captioned, no sound needed, recorded with the real model.
+
 ## The refund workflow
 
 ### 1. The agent asks; the AI plans; nothing runs yet
