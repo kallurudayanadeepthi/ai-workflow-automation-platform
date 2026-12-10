@@ -9,6 +9,7 @@ npm run build    # type check + production build
 npm run lint     # oxlint
 npm test         # unit and component tests (Vitest), about 5 seconds
 npm run test:e2e # browser tests (Playwright), about 15 seconds
+npm run screenshots # documentation pictures in ../docs/images (real model, one AI request)
 ```
 
 Tests sit next to the code they test (`*.test.ts`, `*.test.tsx`). They render screens in a simulated browser (jsdom) with React Testing Library and click and type like a person. The backend is replaced by a fake (`src/test/fakeApi.ts`): each test says what the API answers and checks what the dashboard sent, so no server or AI is needed. Sample answers are in `src/test/fixtures.ts`.
@@ -42,5 +43,6 @@ The API address defaults to `http://127.0.0.1:8000`; set `VITE_API_BASE_URL` to 
 | `src/format.ts`, `src/examples.ts` | Labels and formatting; one-click example requests per role |
 | `src/test/` | Test setup, the fake API and sample answers |
 | `e2e/`, `playwright.config.ts` | Browser tests and the servers they start |
+| `screenshots/`, `playwright.screenshots.config.ts` | The refund use case, captured for the documentation. Uses the real model, so the pictures show real plans, times and token counts; `SCREENSHOTS_LLM=scripted` is a free dry run that saves to `test-results/` instead |
 
-The screens hide what a role cannot do, but the backend checks every permission itself. See the repository README (*Dashboard*) for the walkthrough.
+The screens hide what a role cannot do, but the backend checks every permission itself. See [the dashboard and API walkthrough](../docs/api-walkthrough.md) for each screen.
