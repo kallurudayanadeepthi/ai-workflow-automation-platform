@@ -94,8 +94,29 @@ def test_hr_analyst_cannot_run_support_tools(check):
     assert ("permission_denied", "s4") in codes(result)
 
 
-def test_employee_role_has_no_tools(check):
-    assert not check(payroll_plan(), role="employee").valid
+def test_employee_may_check_only_their_own_pay(registry):
+    own = validate_plan(payroll_plan(), registry=registry, role="employee", subject={"employee_id": "E102"})
+    assert own.valid
+
+    other = validate_plan(payroll_plan(), registry=registry, role="employee", subject={"employee_id": "E103"})
+    # Every step that names an employee is refused, so nothing about E102 can be read.
+    assert codes(other) == {("outside_scope", s) for s in ("s1", "s2", "s3", "s4")}
+
+
+def test_self_service_refuses_references_for_the_subject(registry):
+    plan = payroll_plan()
+    step(plan, "s2")["inputs"]["employee_id"] = "$s1.output.employee_id"
+    step(plan, "s2")["depends_on"] = ["s1"]
+    result = validate_plan(plan, registry=registry, role="employee", subject={"employee_id": "E102"})
+    assert codes(result) == {("outside_scope", "s2")}
+
+
+def test_employee_has_no_support_tools(check):
+    assert "permission_denied" in {c for c, _ in codes(check(support_plan(), role="employee"))}
+
+
+def test_staff_have_no_subject_limit(check):
+    assert check(payroll_plan(), role="hr_analyst").valid
 
 
 def test_unknown_role_is_denied(check):

@@ -2,6 +2,7 @@
 
     python scripts/evaluate.py evals/support_cases.json
     python scripts/evaluate.py evals/support_cases.json --only refund-damaged-laptop
+    python scripts/evaluate.py evals/payroll_cases.json
     python scripts/evaluate.py evals/support_cases.json --repeat 3 --json evals/results.json
 
 Each case is understood and planned by the real model (GROQ_API_KEY in
@@ -9,7 +10,7 @@ backend/.env), then run on fresh in-memory mock data; runs that pause are
 approved. The PostgreSQL databases are not used.
 
 Groq's free tier allows 8,000 tokens a minute, so cases are spaced out
-(--pause); a full support run takes about 6 minutes.
+(--pause); a full run takes about 6-7 minutes.
 """
 
 import argparse

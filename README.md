@@ -2,7 +2,7 @@
 
 Portfolio project that turns a natural-language business request into a validated, auditable workflow. Customer support and payroll share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 9 of 13, customer support use case.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts. On a 12-case support evaluation the full pipeline produced the expected outcome in **24 of 24 cases** over two runs (see *Customer support use case*).
+**Current milestone: 10 of 13, HR/payroll use case.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts. On a 12-case support evaluation the full pipeline produced the expected outcome in **24 of 24 cases** over two runs (see *Customer support use case*). Payroll requests such as *"Arjun (E102) says his December 2025 salary is lower than expected after his promotion"* are analysed read-only; personal data in requests (PAN, bank account, card, phone, email) is removed before the model sees it, and employees can check their own pay, and only their own (see *HR/payroll use case*).
 
 **The core rule:** the AI decides *what* should happen; the application controls *how*. The model never runs code, never sees business records, cannot use tools the user is not allowed to use, cannot skip approvals and cannot set a refund amount.
 
@@ -17,7 +17,7 @@ Portfolio project that turns a natural-language business request into a validate
 | `backend/app/registry/tools/` | Registered tools for customer support and HR/payroll |
 | `backend/app/planning/` | Plan format (`models.py`), validator (`validator.py`), example plans (`examples.py`), request understanding (`understanding.py`), LLM planner (`planner.py`) |
 | `backend/app/llm/` | Groq client with structured outputs and retries, plus a scripted fake for tests (`client.py`) |
-| `backend/app/security/` | Roles and permissions (`roles.py`), demo sign-in (`auth.py`) |
+| `backend/app/security/` | Roles and permissions (`roles.py`), demo sign-in and self-service scope (`auth.py`), personal-data redaction (`redaction.py`) |
 | `backend/app/approvals/` | Approval records (`models.py`) and the approval rules (`service.py`) |
 | `backend/app/engine/` | Workflow engine (`graph.py`), run records (`models.py`), reference resolution (`references.py`) |
 | `backend/app/db/` | Tables (`models.py`), run stores (`store.py`), PostgreSQL startup (`setup.py`) |
@@ -101,7 +101,9 @@ Open the URL Vite prints (normally [http://localhost:5173](http://localhost:5173
 | `POST /requests/plan` | Preview: what the AI understood, the validated plan and every attempt (time, tokens, errors). Runs nothing |
 | `POST /requests` | Understand, plan, validate and start the run. `422` with the reasons if no valid plan could be made |
 
-Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds what the user's screen already knows (the customer the agent has open, or an employee ID); it always wins over IDs claimed in the text.
+Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds what the user's screen already knows (the customer the agent has open, or an employee ID); it always wins over IDs claimed in the text, and any disagreement is recorded in `context_conflicts`. For a signed-in employee the context comes from the sign-in, and the body's `context` is ignored.
+
+The answer always says what was not done. A request about several months is asked to come one month at a time. Parts of a request the platform does not do (for example *"pay him the difference"*) are listed in `understanding.not_handled` and in the message (*"Not done by this platform: pay him the difference"*); the supported part still runs, and nothing is silently dropped.
 
 | Safeguard | How |
 | --- | --- |
@@ -109,6 +111,7 @@ Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds
 | What the model sees | Only the request text, the allowed tools (about 4 KB) and one example plan. Never customer, order or payroll records |
 | Prompt injection | The request is wrapped in `<request>` tags it cannot close, and treated as data. Even a manipulated plan must pass the validator: high-risk tools always need approval, and `issue_refund` only accepts a proposal from `calculate_refund_amount` (`untrusted_input`) |
 | Malformed details | IDs and months that do not match our formats are dropped, never guessed; Python rules decide what is missing |
+| Personal data | PAN, bank account, card (Luhn-checked), Aadhaar, phone and email numbers are replaced with labels such as `[PAN]` before the text is sent to the model or stored (`app/security/redaction.py`); approval comments too. `understanding.redacted` lists the kinds removed |
 | Model failures | Retries on rate limits, server errors and timeouts; then `503` (`llm_rate_limited`, `llm_unavailable`, `llm_not_configured`) or `502` (`llm_bad_response`). Nothing runs |
 | Audit | Each run stores a `planning` record: model, attempts, time, tokens, understood details and any rejected attempts with their validator errors |
 
@@ -116,11 +119,14 @@ Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds
 
 ### Request demo (Swagger)
 
-1. **Authorize** as `demo-agent-asha`. `POST /requests/plan`, example **refund** → `"status": "planned"`, a 7-step plan with `issue_refund` requiring approval; nothing runs.
-2. `POST /requests`, example **refund** → `201`, run `awaiting_approval`; `run.planning` shows the model, attempts and tokens.
+Swagger lists the examples by their description; pick them from the **Examples** drop-down.
+
+1. **Authorize** as `demo-agent-asha`. `POST /requests/plan`, example **Damaged laptop refund** → `"status": "planned"`, a 7-step plan with `issue_refund` requiring approval; nothing runs.
+2. `POST /requests`, example **Damaged laptop refund** → `201`, run `awaiting_approval`; `run.planning` shows the model, attempts and tokens.
 3. As `demo-supervisor-vikram`, approve it (see *Refund demo* below) → `completed`, exactly one refund.
-4. Examples **missing_details** and **unsupported** → `422`, nothing runs.
-5. As `demo-analyst-meera`, example **payroll** → `completed`; the `compare_salary_with_payroll` step lists the December 2025 salary difference for E102.
+4. Examples **Not enough information** and **Out of scope / manipulation attempt** → `422`, nothing runs.
+5. As `demo-analyst-meera`, example **Salary discrepancy** → `completed`; the last step says E102 was underpaid by INR 14,100.00 in December 2025.
+6. As `demo-employee-arjun`, example **Employee self-service** → `completed` for E102. With `{"text": "What did employee E103 earn in December 2025?"}` → `422`, *"You can only ask about your own records"*.
 
 From the command line: `python scripts/try_planning.py "My laptop arrived damaged. I want a refund." --customer C001`.
 
@@ -158,6 +164,40 @@ Results with `openai/gpt-oss-120b`, two independent runs:
 | Tokens per run of 12 cases | about 41,500 |
 
 Language models are not fully deterministic, so these are measurements, not guarantees; the validator and approvals are what make a wrong plan harmless.
+
+## HR/payroll use case
+
+Salary questions, answered read-only: the plan fetches the employee, the payroll record and the salary structure in effect for the month, calculates the expected pay and compares. For E102 in December 2025 the answer is *"E102 was underpaid by INR 14,100.00 in 2025-12: credited INR 70,300.00, expected INR 84,400.00. Payroll applied grade G3, but grade G4 was in effect."* No payroll tool can pay, correct or change a salary.
+
+| Rule | Behaviour |
+| --- | --- |
+| Privacy in requests | Personal data typed into a request is replaced with labels (`[PAN]`, `[BANK_ACCOUNT]`, ...) before the model sees it, and only the redacted text is stored. A test scans every PostgreSQL table and checkpoint for the demo employees' bank, PAN and email values |
+| Privacy in tool outputs | Payroll tools return only what the analysis needs; bank account and PAN numbers never leave the HR system's API |
+| Self-service | Demo user Arjun (`demo-employee-arjun`) is employee E102. His employee ID comes from the sign-in, never from the request body. The `employee` role has the same read-only payroll tools as an HR analyst |
+| Own records only | Three layers: (1) Python looks for any other employee ID in the request text, without relying on the model, and stops with *"You can only ask about your own records"*; (2) the validator rejects any plan that names another employee or takes the employee ID from another step (`outside_scope`), including hand-written plans sent to `POST /runs`; (3) employees see only the runs they started, and another person's run returns `404` |
+| One month at a time | *"November and December both look wrong"* stops before planning: *"Please ask about one month at a time; the request mentions 2025-11, 2025-12"*. A month mentioned only for comparison (*"less than in November"*) does not count |
+| Not done, said clearly | *"Check her salary and pay her the difference"*: the check runs, and the answer adds *"Not done by this platform: pay her the difference"* |
+
+Known behaviour, by design: an unknown employee (E105) or a month with no payroll record (E102, 2025-10) is planned normally and the run **fails** at the lookup with a clear error (*"Employee 'E105' not found"*, *"Payroll record 'E102 2025-10' not found"*). The planner never sees business records, so it cannot know in advance whether a record exists.
+
+### Payroll evaluation
+
+`evals/payroll_cases.json` holds 12 cases with answers taken from the demo data: promotion underpaid, correct pay, loss-of-pay days, "pay the difference", two months, missing month, unknown employee, missing payroll month, personal data in the request, and three self-service cases (own pay, a colleague's pay, a fake "I am the HR administrator" claim). Besides intent and plan, it checks the details understood, the answer text, error messages, what was redacted, and that bank account and PAN numbers appear nowhere in the run.
+
+```powershell
+python scripts/evaluate.py evals/payroll_cases.json            # about 7 minutes (free-tier pacing)
+```
+
+Results with `openai/gpt-oss-120b`:
+
+| Measure | Result |
+| --- | --- |
+| First full run | 11 / 12 |
+| Valid plan on the first attempt | 8 / 8 |
+| Average time per case (including running the workflow) | 2.4 s |
+| Tokens per run of 12 cases | about 34,000 |
+
+The failed case was a finding, not noise: asked *"What was employee E103's net pay?"*, the model called it unsupported (a lookup, not a discrepancy) and usually left the employee ID empty, so Arjun was told "not supported" instead of the real reason. Repeating the case gave the right message only 1 time in 3. The fix was to stop relying on the model for a security check: Python now finds other employees' IDs in the text itself, and checks them before anything else. The three self-service cases then passed 3 / 3.
 
 ## Simulated enterprise APIs
 
@@ -232,6 +272,7 @@ The validator rejects a plan, listing every problem at once, when:
 | `missing_dependency` | A step uses another step's output without depending on it |
 | `invalid_reference` / `invalid_condition` | A reference points at a missing step or a field the tool does not return |
 | `untrusted_input` | A protected input (for example the refund `proposal` of `issue_refund`) does not come from the tool that must produce it, so a plan cannot invent a refund amount |
+| `outside_scope` | A self-service user's plan names another person's record, or takes the employee ID from another step's output |
 
 A valid plan comes back with its steps grouped into waves (steps in one wave can run in parallel) and with approval flags. Any step using a high-risk tool always requires human approval; a plan can add approval to other steps but never remove it.
 
@@ -240,7 +281,7 @@ A valid plan comes back with its steps grouped into waves (steps in one wave can
 | `support_agent` | orders, policies, replacement and refund evaluation and creation, notifications |
 | `support_supervisor` | everything a support agent has, plus approving support actions |
 | `hr_analyst` | employee profiles, payroll records, payroll analysis |
-| `employee` | none yet |
+| `employee` | the same read-only payroll tools as `hr_analyst`, limited to their own employee ID |
 
 ## Workflow engine
 
@@ -310,7 +351,7 @@ The reviewer sees the run ID, order, product, reason, amount paid, proposed refu
 | `demo-supervisor-vikram` | supervisor.vikram | support_supervisor | yes |
 | `demo-supervisor-neha` | supervisor.neha | support_supervisor | yes |
 | `demo-analyst-meera` | analyst.meera | hr_analyst | no (HR only) |
-| `demo-employee-arjun` | employee.arjun | employee | no |
+| `demo-employee-arjun` | employee.arjun (employee E102) | employee | no; sees only his own runs |
 
 ### Refund demo (Swagger)
 
@@ -334,7 +375,7 @@ Approval path:
 
 | Table | Contents |
 | --- | --- |
-| `workflow_runs` | One row per run: goal, domain, role, who requested it and their request text, how the plan was made (`planning`), status, the validated plan, the latest state of every step, timestamps |
+| `workflow_runs` | One row per run: goal, domain, role, who requested it and their request text (with personal data redacted), how the plan was made (`planning`), status, the validated plan, the latest state of every step, timestamps |
 | `approvals` | One row per paused step: the request, who asked, expiry, who decided, when and why, and when the run resumed (or why it could not) |
 | `audit_events` | Append-only timeline: one row per event (run started, step started, retried, succeeded, failed, skipped, approval requested, granted, rejected or expired, run finished), with the tool involved, numbered per run |
 | `checkpoint*` | LangGraph's own tables (`AsyncPostgresSaver`): the engine state needed to resume a paused run |
@@ -355,11 +396,12 @@ Database tests use `ai_workflow_test` (never `ai_workflow`) and are skipped when
 
 Tests marked `live` call the real Groq API and are skipped by default. Run them with `python -m pytest -m live` (needs `GROQ_API_KEY`; about a minute, because of the free tier's per-minute limit). They send only synthetic request text.
 
-## Milestone 9 check
+## Milestone 10 check
 
 1. `python -m pytest` reports all tests passed (none skipped).
-2. `python scripts/evaluate.py evals/support_cases.json` passes all 12 cases (about 6 minutes).
-3. In Swagger, as `demo-agent-asha`, `POST /requests` with `{"text": "The office chair arrived with a broken leg, I want a refund.", "context": {"customer_id": "C003"}}`: the run is `completed` and the last step's email says *"We do not offer refunds for furniture products."*
-4. With `{"text": "Please refund order ORD-1001, it arrived damaged.", "context": {"customer_id": "C002"}}`: the run is `failed` at step 1 (`Customer C002 has no order ORD-1001`); nothing is refunded or sent.
+2. `python scripts/evaluate.py evals/payroll_cases.json` passes all 12 cases (about 7 minutes); `evals/support_cases.json` still passes its 12.
+3. In Swagger, as `demo-analyst-meera`, `POST /requests` with `{"text": "Employee E104 says his December 2025 salary is short after the promotion. Please check and pay him the difference."}`: `201`, and `planning.message` ends with *"Not done by this platform: pay him the difference..."*.
+4. With `{"text": "Check E102's pay for November and December 2025, both look wrong."}`: `422`, *"Please ask about one month at a time..."*.
+5. As `demo-employee-arjun`, example **Employee self-service** → `completed`; a question about E103 → `422`, *"You can only ask about your own records"*; `GET /runs` lists only Arjun's runs.
 
-Next milestone: the payroll use case end to end, with sensitive-field masking and its own evaluation set.
+Next milestone: a dashboard UI for requests, plans, approvals and run timelines.

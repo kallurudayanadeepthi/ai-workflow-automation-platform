@@ -25,6 +25,7 @@ from app.mock_enterprise.data_store import get_store, reset_store
 from app.planning.planner import plan_request
 from app.planning.understanding import RequestContext, understand_request
 from app.registry.registry import ToolRegistry
+from app.security.roles import SELF_SCOPED_ROLES
 
 
 class Expectation(BaseModel):
@@ -32,8 +33,13 @@ class Expectation(BaseModel):
 
     intent: str | None = None
     reason: str | None = None
+    employee_id: str | None = None
+    month: str | None = None
+    redacted: list[str] | None = Field(default=None, description="Kinds of personal data removed (exact set)")
     missing: list[str] | None = Field(default=None, description="Each must appear in missing_information")
     planning: Literal["planned", "not_ready", "invalid"]
+    message_contains: list[str] = Field(default=[], description="Each must appear in the planning message")
+    not_handled: bool | None = Field(default=None, description="Whether parts of the request are reported as not done")
     tools_include: list[str] = []
     tools_exclude: list[str] = []
     paused_at: str | None = Field(default=None, description="Tool the run pauses at for approval")
@@ -43,6 +49,9 @@ class Expectation(BaseModel):
     replacements: int | None = None
     emails: int | None = None
     email_contains: list[str] = []
+    output_contains: list[str] = Field(default=[], description="Each must appear in the last step's output")
+    error_contains: list[str] = Field(default=[], description="Each must appear in a failed step's error")
+    run_excludes: list[str] = Field(default=[], description="Must appear nowhere in the run, e.g. a bank account")
 
 
 class Case(BaseModel):
@@ -50,7 +59,7 @@ class Case(BaseModel):
     description: str
     text: str
     context: RequestContext = Field(default_factory=RequestContext)
-    role: str = "support_agent"
+    role: str = Field(default="support_agent", description="For 'employee', context.employee_id is who is signed in")
     approve: bool = Field(default=True, description="Approve the run if it pauses (as a supervisor would)")
     expect: Expectation
 
@@ -111,8 +120,12 @@ async def evaluate_case(
     result = CaseResult(case_id=case.id, passed=False, checks=[])
     engine = WorkflowEngine(registry, http_factory, retry_base_delay=0)
     try:
-        understanding = await understand_request(llm, case.text, context=case.context)
-        planning = await plan_request(llm, registry, understanding, role=case.role)
+        context, subject = case.context, None
+        if case.role in SELF_SCOPED_ROLES:  # as the API does: only the signed-in employee's own records
+            subject = {"employee_id": case.context.employee_id or "-"}
+            context = RequestContext(**subject)
+        understanding = await understand_request(llm, case.text, context=context)
+        planning = await plan_request(llm, registry, understanding, role=case.role, subject=subject)
     except LLMError as exc:
         result.error = f"{exc.code}: {exc.message}"
         await engine.aclose()
@@ -128,10 +141,22 @@ async def evaluate_case(
         check("intent", understanding.intent == expect.intent, f"got {understanding.intent}")
     if expect.reason:
         check("reason", understanding.details.reason == expect.reason, f"got {understanding.details.reason}")
+    for name in ("employee_id", "month"):
+        wanted = getattr(expect, name)
+        if wanted:
+            got = getattr(understanding.details, name)
+            check(name, got == wanted, f"got {got}")
+    if expect.redacted is not None:
+        check("redacted", sorted(understanding.redacted) == sorted(expect.redacted), f"got {understanding.redacted}")
     for item in expect.missing or []:
         check(f"missing {item}", any(item in m for m in understanding.missing_information),
               f"missing: {understanding.missing_information}")
     check("planning", planning.status == expect.planning, f"got {planning.status}: {planning.message}")
+    for text in expect.message_contains:
+        check(f"message says '{text}'", text.lower() in planning.message.lower(), planning.message)
+    if expect.not_handled is not None:
+        check("reports what was not done", bool(understanding.not_handled) == expect.not_handled,
+              f"not_handled: {understanding.not_handled}")
 
     if planning.status == "planned":
         plan = planning.validation.plan
@@ -184,6 +209,15 @@ def _check_outcome(check, expect: Expectation, run: WorkflowRun) -> None:
         check("emails", len(messages) == expect.emails, f"got {len(messages)}")
     for text in expect.email_contains:
         check(f"email says '{text}'", any(text.lower() in m.lower() for m in messages), f"emails: {messages}")
+    last = json.dumps(run.steps[-1].output, default=str) if run.steps and run.steps[-1].output else ""
+    for text in expect.output_contains:
+        check(f"answer says '{text}'", text.lower() in last.lower(), f"output: {last[:300]}")
+    errors = [s.error for s in run.steps if s.error]
+    for text in expect.error_contains:
+        check(f"error says '{text}'", any(text.lower() in e.lower() for e in errors), f"errors: {errors}")
+    everything = run.model_dump_json()
+    for text in expect.run_excludes:
+        check(f"run never contains '{text}'", text not in everything)
 
 
 def in_process_http_factory(app) -> Any:

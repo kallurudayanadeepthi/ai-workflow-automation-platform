@@ -317,6 +317,8 @@ class PlanningResult(BaseModel):
             + ((u.trace and u.trace.completion_tokens) or 0),
             "intent": u.intent,
             "summary": u.summary,
+            "redacted": u.redacted,
+            "not_handled": u.not_handled,
             "details": u.details.model_dump(exclude_none=True),
             "rejected_attempts": [
                 {"attempt": a.attempt, "errors": [e.model_dump() for e in a.errors]}
@@ -337,17 +339,37 @@ async def plan_request(
     understanding: RequestUnderstanding,
     *,
     role: str,
+    subject: dict[str, str] | None = None,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
 ) -> PlanningResult:
-    """Ask the model for a plan and validate it; repair it at most max_attempts - 1 times."""
+    """Ask the model for a plan and validate it; repair it at most max_attempts - 1 times.
+
+    `subject` is set for self-service users (e.g. {"employee_id": "E102"}): the
+    plan may only touch that record, and a request about someone else stops here."""
+
+    def note(message: str) -> str:
+        # Never drop part of a request silently: say what this platform did not do.
+        if not understanding.not_handled:
+            return message
+        return (f"{message}. Not done by this platform: " + "; ".join(understanding.not_handled)
+                + ". Please contact the responsible team for this")
 
     def stop(message: str) -> PlanningResult:
-        return PlanningResult(status="not_ready", message=message, understanding=understanding)
+        return PlanningResult(status="not_ready", message=note(message), understanding=understanding)
 
+    # Someone else's records come first: that is the real reason, whatever the intent.
+    for name, allowed in (subject or {}).items():
+        asked = understanding.context_conflicts.get(name)
+        if asked:
+            return stop(f"You can only ask about your own records ({name} {allowed}); "
+                        f"the request is about {asked}")
     if understanding.intent == "unsupported":
         return stop(f"This request is not supported: {understanding.unsupported_reason or understanding.summary}")
     if understanding.missing_information:
         return stop("More information is needed: " + ", ".join(understanding.missing_information))
+    if understanding.extra_months:
+        months = [understanding.details.month, *understanding.extra_months]
+        return stop("Please ask about one month at a time; the request mentions " + ", ".join(months))
     tools = allowed_tools(registry, role, understanding.domain)
     if not tools:
         return stop(f"Your role ({role}) cannot handle {understanding.domain} requests")
@@ -362,7 +384,7 @@ async def plan_request(
             system=SYSTEM_PROMPT, user=message, schema_name="workflow_plan", schema=schema
         )
         plan, issues = from_model_format(response.data, understanding.domain)
-        result = validate_plan(plan, registry=registry, role=role)
+        result = validate_plan(plan, registry=registry, role=role, subject=subject)
         errors = issues + result.errors
         valid = result.valid and not issues
         attempts.append(PlanningAttempt(attempt=attempt, plan=plan, valid=valid, errors=errors,
@@ -370,7 +392,7 @@ async def plan_request(
         if valid:
             return PlanningResult(
                 status="planned",
-                message=f"Plan ready ({len(plan['steps'])} steps, attempt {attempt})",
+                message=note(f"Plan ready ({len(plan['steps'])} steps, attempt {attempt})"),
                 understanding=understanding,
                 validation=result,
                 attempts=attempts,

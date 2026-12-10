@@ -15,13 +15,14 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from .roles import Role, permissions_for
+from .roles import SELF_SCOPED_ROLES, Role, permissions_for
 
 
 class User(BaseModel):
     user_id: str
     display_name: str
     role: Role
+    employee_id: str | None = None  # the HR record this user IS (for self-service)
 
     @property
     def permissions(self) -> frozenset[str]:
@@ -38,7 +39,9 @@ DEMO_USERS: dict[str, User] = {
         user_id="supervisor.neha", display_name="Neha (support supervisor)", role="support_supervisor"
     ),
     "demo-analyst-meera": User(user_id="analyst.meera", display_name="Meera (HR analyst)", role="hr_analyst"),
-    "demo-employee-arjun": User(user_id="employee.arjun", display_name="Arjun (employee)", role="employee"),
+    "demo-employee-arjun": User(
+        user_id="employee.arjun", display_name="Arjun Sharma (employee E102)", role="employee", employee_id="E102"
+    ),
 }
 
 # Which business domains each role may see runs and approvals for.
@@ -46,7 +49,7 @@ ROLE_DOMAINS: dict[str, frozenset[str]] = {
     "support_agent": frozenset({"customer_support"}),
     "support_supervisor": frozenset({"customer_support"}),
     "hr_analyst": frozenset({"hr_payroll"}),
-    "employee": frozenset(),
+    "employee": frozenset({"hr_payroll"}),  # their own runs only (see sees_only_own_runs)
 }
 
 # The permission needed to approve a paused step, per domain.
@@ -78,3 +81,18 @@ def can_see_domain(user: User, domain: str) -> bool:
 def can_approve(user: User, domain: str) -> bool:
     permission = APPROVAL_PERMISSION.get(domain)
     return permission is not None and permission in user.permissions
+
+
+def subject_of(user: User) -> dict[str, str] | None:
+    """For self-service users, the only record their plans may touch.
+
+    Returns None for staff roles, which may work on anyone in their domain.
+    An employee with no HR record gets an ID that matches nothing.
+    """
+    if user.role not in SELF_SCOPED_ROLES:
+        return None
+    return {"employee_id": user.employee_id or "-"}
+
+
+def sees_only_own_runs(user: User) -> bool:
+    return user.role in SELF_SCOPED_ROLES

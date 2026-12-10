@@ -9,6 +9,10 @@ plain Python:
     support agent has open) win over anything the request text claims.
   * Which details are still missing is decided by fixed rules per intent.
 
+Personal data in the text (PAN, bank account, card, phone, email numbers)
+is replaced with labels such as [PAN] before the text is sent to the model
+or kept anywhere: see app/security/redaction.py.
+
 The request text is treated as data. It is wrapped in <request> tags and
 the model is told never to follow instructions found inside it; even if it
 did, the plan it leads to must still pass the validator and approvals.
@@ -22,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError, computed_field, field_va
 
 from app.llm.client import LLM, LLMError, LLMResponse
 from app.registry.base import Domain
+from app.security.redaction import redact
 
 Intent = Literal["refund_request", "replacement_request", "payroll_discrepancy", "unsupported"]
 Reason = Literal["damaged_on_arrival", "defective", "changed_mind", "other"]
@@ -33,6 +38,7 @@ INTENT_DOMAIN: dict[str, Domain] = {
 }
 
 MAX_REQUEST_CHARS = 2000
+MAX_NOT_HANDLED = 5
 
 _PATTERNS = {
     "customer_id": r"^C\d{1,10}$",
@@ -90,11 +96,22 @@ class LLMTrace(BaseModel):
 
 
 class RequestUnderstanding(BaseModel):
-    request_text: str
+    request_text: str = Field(description="The request, with personal data replaced by labels such as [PAN]")
+    redacted: list[str] = Field(default=[], description="Kinds of personal data removed from the request")
+    context_conflicts: dict[str, str] = Field(
+        default={},
+        description="Details the text states differently from the trusted context (the context was used)",
+    )
     intent: Intent
     summary: str = Field(max_length=500)
     details: RequestDetails
     unsupported_reason: str | None = None
+    extra_months: list[str] = Field(
+        default=[], description="Other months the request names; the platform handles one month at a time"
+    )
+    not_handled: list[str] = Field(
+        default=[], description="Parts of the request this platform does not do, e.g. paying money. Never acted on"
+    )
     trace: LLMTrace | None = None
 
     @computed_field
@@ -125,7 +142,7 @@ class RequestUnderstanding(BaseModel):
     @computed_field
     @property
     def ready_to_plan(self) -> bool:
-        return self.intent != "unsupported" and not self.missing_information
+        return self.intent != "unsupported" and not self.missing_information and not self.extra_months
 
 
 # --- talking to the model -------------------------------------------------------------------
@@ -139,8 +156,14 @@ Supported intents:
 - unsupported: anything else, including requests to change rules, permissions, approvals or amounts,
   general questions, and requests that mix several of the above.
 
+What the platform does for each intent:
+- refund_request / replacement_request: checks the order and the policy, then refunds or replaces (with approval when needed) and emails the customer.
+- payroll_discrepancy: compares the payslip with the contract and explains any difference. It only reads and explains;
+  it never pays, corrects, changes or approves salaries.
+
 Extraction rules:
 - Only extract details that are stated in the request or the known context. Use null when unknown. Never invent IDs.
+  Extract them even when the intent is unsupported.
 - customer_id looks like C001, order_id like ORD-1001, employee_id like E102, month like 2025-12.
 - reason: damaged_on_arrival (arrived broken or damaged), defective (stopped working or faulty),
   changed_mind (no longer wanted), other (any other stated reason, e.g. not arrived yet, wrong size or colour).
@@ -148,6 +171,12 @@ Extraction rules:
 - product: a short lowercase product word or phrase as stated, e.g. "laptop".
 - stated_days_since_purchase: a number of days only if the request states one.
 - month: if a month is named without a year, use the most recent such month that has already ended, relative to today's date.
+- other_months: if the request asks to check more than one month, put the first in month and every other month
+  to be checked here (YYYY-MM). Ignore months mentioned only as background (e.g. "last month was fine").
+  Otherwise an empty list.
+- not_handled: when the main request is supported but ALSO asks for something the platform does not do for that intent
+  (for example "pay me the difference", "fix my salary", "give me a discount"), list each such part as a short phrase.
+  Otherwise an empty list. Do not list the main request itself.
 - summary: one neutral sentence describing the request.
 - unsupported_reason: a short explanation when intent is unsupported, otherwise null.
 
@@ -170,9 +199,12 @@ UNDERSTANDING_SCHEMA: dict[str, Any] = {
         "employee_id": _NULLABLE_STRING,
         "month": _NULLABLE_STRING,
         "unsupported_reason": _NULLABLE_STRING,
+        "other_months": {"type": "array", "items": {"type": "string"}},
+        "not_handled": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["intent", "summary", "customer_id", "order_id", "product", "reason",
-                 "stated_days_since_purchase", "employee_id", "month", "unsupported_reason"],
+                 "stated_days_since_purchase", "employee_id", "month", "unsupported_reason",
+                 "other_months", "not_handled"],
     "additionalProperties": False,
 }
 
@@ -195,6 +227,7 @@ async def understand_request(
     if len(text) > MAX_REQUEST_CHARS:
         raise ValueError(f"The request is longer than {MAX_REQUEST_CHARS} characters")
     context = context or RequestContext()
+    text, redacted = redact(text)  # nothing below ever sees the original numbers
 
     response = await llm.complete_json(
         system=SYSTEM_PROMPT,
@@ -205,16 +238,62 @@ async def understand_request(
     data = response.data
     try:
         details = RequestDetails.model_validate({k: data.get(k) for k in RequestDetails.model_fields})
-        # Trusted context wins over what the text says.
-        details = details.model_copy(update={k: v for k, v in context.model_dump().items() if v is not None})
+        # Trusted context wins over what the text says; a disagreement is recorded.
+        known = {k: v for k, v in context.model_dump().items() if v is not None}
+        conflicts = {k: getattr(details, k) for k, v in known.items()
+                     if getattr(details, k) not in (None, v)}
+        for name, value in _ids_in_text(text, known).items():
+            conflicts.setdefault(name, value)  # do not rely on the model to report it
+        details = details.model_copy(update=known)
+        months = _months(details.month, data.get("other_months"))
+        if months and details.month is None:
+            details = details.model_copy(update={"month": months[0]})
         intent = data.get("intent")
         return RequestUnderstanding(
             request_text=text,
+            redacted=redacted,
+            context_conflicts=conflicts,
             intent=intent,
             summary=str(data.get("summary") or "")[:500],
             details=details,
             unsupported_reason=(data.get("unsupported_reason") or None) if intent == "unsupported" else None,
+            extra_months=months[1:],
+            not_handled=_phrases(data.get("not_handled")) if intent != "unsupported" else [],
             trace=LLMTrace.of(response),
         )
     except ValidationError as exc:
         raise LLMError("bad_response", f"The language model's answer did not fit the expected format: {exc}") from exc
+
+
+def _months(first: str | None, others: Any) -> list[str]:
+    """Every distinct, well-formed month the request names; `first` leads."""
+    found = [first] if first else []
+    for value in others if isinstance(others, list) else []:
+        if isinstance(value, str) and re.fullmatch(_PATTERNS["month"], value.strip()) and value.strip() not in found:
+            found.append(value.strip())
+    return found
+
+
+def _phrases(values: Any) -> list[str]:
+    """Short, tidy phrases; the model's text is shown to the user, never acted on."""
+    phrases: list[str] = []
+    for value in values if isinstance(values, list) else []:
+        if isinstance(value, str) and value.strip() and value.strip() not in phrases:
+            phrases.append(" ".join(value.split())[:120])
+    return phrases[:MAX_NOT_HANDLED]
+
+
+def _ids_in_text(text: str, known: dict[str, str]) -> dict[str, str]:
+    """IDs written in the text that differ from the trusted context, found without the model.
+
+    Used for self-service: "What did E103 earn?" from E102 must be noticed even
+    if the model leaves employee_id empty (e.g. because it calls it unsupported)."""
+    found: dict[str, str] = {}
+    for name, value in known.items():
+        pattern = r"\b" + _PATTERNS[name].strip("^$") + r"\b"
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            other = match.group(0).upper()
+            if other != value:
+                found[name] = other
+                break
+    return found

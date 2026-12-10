@@ -29,6 +29,7 @@ from app.db.store import ApprovalStore
 from app.engine.graph import ResumeError, WorkflowEngine
 from app.engine.models import ApprovalDecision, WorkflowRun
 from app.planning.models import ValidatedPlan
+from app.security.redaction import redact
 from app.security.auth import APPROVAL_PERMISSION, User, can_approve, can_see_domain
 
 from .models import Approval
@@ -162,7 +163,7 @@ class ApprovalService:
                 step_id=approval.step_id,
                 decision=_VERB[decision],
                 decided_by=user.user_id,
-                comment=(comment or "").strip() or None,
+                comment=redact((comment or "").strip())[0] or None,
                 decided_at=now.isoformat(),
             )
         except (KeyError, ValidationError) as exc:

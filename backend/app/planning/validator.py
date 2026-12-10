@@ -42,8 +42,14 @@ from .models import (
 
 
 def validate_plan(
-    raw_plan: dict[str, Any] | Plan, *, registry: ToolRegistry, role: str
+    raw_plan: dict[str, Any] | Plan,
+    *,
+    registry: ToolRegistry,
+    role: str,
+    subject: dict[str, str] | None = None,
 ) -> PlanValidationResult:
+    """Check a plan for a role. `subject` (self-service users only) limits which
+    record the plan may touch, e.g. {"employee_id": "E102"}."""
     issues: list[ValidationIssue] = []
 
     def fail(code: str, message: str, step_id: str | None = None) -> None:
@@ -93,6 +99,7 @@ def validate_plan(
             )
         _check_inputs(step, spec, fail)
         _check_trusted_inputs(step, spec, steps_by_id, fail)
+        _check_subject(step, subject, fail)
 
     # 6. Dependencies -------------------------------------------------------------
     for step in plan.steps:
@@ -160,6 +167,22 @@ def validate_plan(
 
 
 # --- helpers --------------------------------------------------------------------
+
+
+def _check_subject(step: PlanStep, subject: dict[str, str] | None, fail) -> None:
+    """Self-service: inputs such as employee_id must be the user's own, written out.
+
+    A reference ("$s1.output.employee_id") is refused too: it could point at
+    anyone, and a literal value is all a self-service plan ever needs.
+    """
+    for name, allowed in (subject or {}).items():
+        if name in step.inputs and step.inputs[name] != allowed:
+            fail(
+                "outside_scope",
+                f"Input '{name}' must be {allowed}: you can only act on your own records "
+                f"(got {step.inputs[name]!r})",
+                step.id,
+            )
 
 
 def _check_inputs(step: PlanStep, spec: ToolSpec, fail) -> None:

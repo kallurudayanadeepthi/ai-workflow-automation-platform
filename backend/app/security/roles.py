@@ -29,15 +29,19 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     # Supervisors can do everything agents can, and approve sensitive actions.
     "support_supervisor": _SUPPORT_BASE | {"approvals:support"},
     "hr_analyst": frozenset({"employees:read", "payroll:read", "payroll:analyze"}),
-    # Employees get self-service access in a later milestone; for now, no tools.
-    "employee": frozenset(),
+    # Employees may run the same read-only payroll analysis, but ONLY about
+    # themselves: see SELF_SCOPED_ROLES and the validator's outside_scope rule.
+    "employee": frozenset({"employees:read", "payroll:read", "payroll:analyze"}),
 }
+
+# Roles whose plans may only touch the signed-in user's own records.
+SELF_SCOPED_ROLES: frozenset[str] = frozenset({"employee"})
 
 ROLE_DESCRIPTIONS: dict[str, str] = {
     "support_agent": "Handles customer requests; can propose replacements and notify customers.",
     "support_supervisor": "Support agent who can also approve high-risk support actions.",
     "hr_analyst": "Can read employee and payroll data and run payroll analysis.",
-    "employee": "Regular employee; no workflow tools yet.",
+    "employee": "Regular employee; can check their own payroll, and nobody else's.",
 }
 
 

@@ -34,6 +34,7 @@ class RunStore(Protocol):
         status: str | None = None,
         domain: str | None = None,
         domains: Collection[str] | None = None,
+        requested_by: str | None = None,
     ) -> list[RunSummary]: ...
 
 
@@ -68,11 +69,12 @@ class ApprovalStore(Protocol):
     ) -> None: ...
 
 
-def _matches(run: WorkflowRun | RunSummary, status, domain, domains) -> bool:
+def _matches(run: WorkflowRun, status, domain, domains, requested_by) -> bool:
     return (
         (status is None or run.status == status)
         and (domain is None or run.domain == domain)
         and (domains is None or run.domain in domains)
+        and (requested_by is None or run.requested_by == requested_by)
     )
 
 
@@ -101,9 +103,11 @@ class InMemoryRunStore:
         run = self._runs.get(run_id)
         return run.model_copy(deep=True) if run else None
 
-    async def list_runs(self, *, limit=50, offset=0, status=None, domain=None, domains=None) -> list[RunSummary]:
+    async def list_runs(
+        self, *, limit=50, offset=0, status=None, domain=None, domains=None, requested_by=None
+    ) -> list[RunSummary]:
         runs = sorted(self._runs.values(), key=lambda r: r.created_at, reverse=True)
-        matching = [r.summary() for r in runs if _matches(r, status, domain, domains)]
+        matching = [r.summary() for r in runs if _matches(r, status, domain, domains, requested_by)]
         return matching[offset : offset + limit]
 
     async def create_approval(self, approval: Approval) -> Approval:
@@ -227,7 +231,9 @@ class PostgresRunStore:
                 ],
             )
 
-    async def list_runs(self, *, limit=50, offset=0, status=None, domain=None, domains=None) -> list[RunSummary]:
+    async def list_runs(
+        self, *, limit=50, offset=0, status=None, domain=None, domains=None, requested_by=None
+    ) -> list[RunSummary]:
         query = select(RunRow).order_by(RunRow.created_at.desc()).limit(limit).offset(offset)
         if status is not None:
             query = query.where(RunRow.status == status)
@@ -235,6 +241,8 @@ class PostgresRunStore:
             query = query.where(RunRow.domain == domain)
         if domains is not None:
             query = query.where(RunRow.domain.in_(list(domains)))
+        if requested_by is not None:
+            query = query.where(RunRow.requested_by == requested_by)
 
         async with self._sessions() as session:
             rows = (await session.scalars(query)).all()

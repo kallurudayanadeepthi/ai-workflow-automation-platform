@@ -26,7 +26,7 @@ from app.planning.understanding import (
     understand_request,
 )
 from app.registry.registry import ToolRegistry, get_registry
-from app.security.auth import User, get_current_user
+from app.security.auth import User, get_current_user, subject_of
 
 from .deps import get_approvals, get_llm
 
@@ -85,6 +85,10 @@ EXAMPLES = {
                     "the old pay. Please check what should have been credited.",
         },
     },
+    "my_own_pay": {
+        "summary": "Employee self-service (sign in as demo-employee-arjun)",
+        "value": {"text": "My December 2025 salary looks lower than it should be after my promotion."},
+    },
     "missing_details": {
         "summary": "Not enough information (no customer)",
         "value": {"text": "I want a refund for my laptop, it arrived broken."},
@@ -109,8 +113,12 @@ def _llm_http_error(exc: LLMError) -> HTTPException:
 
 async def _plan(body: BusinessRequest, user: User, llm: LLM, registry: ToolRegistry) -> PlanningResult:
     try:
-        understanding = await understand_request(llm, body.text, context=body.context)
-        return await plan_request(llm, registry, understanding, role=user.role)
+        subject = subject_of(user)
+        # Self-service users act only as themselves: their context comes from the
+        # sign-in, never from the request body.
+        context = RequestContext(**subject) if subject else body.context
+        understanding = await understand_request(llm, body.text, context=context)
+        return await plan_request(llm, registry, understanding, role=user.role, subject=subject)
     except LLMError as exc:
         raise _llm_http_error(exc) from exc
     except ValueError as exc:
@@ -146,6 +154,8 @@ async def run_request(
         detail: dict[str, Any] = {"message": result.message, "planning": planning.model_dump(mode="json")}
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail)
     run = await approvals.start_run(
-        result.validation.plan, user, request_text=body.text, planning=result.audit_record()
+        # The redacted text: personal numbers typed into the request are never stored.
+        result.validation.plan, user, request_text=result.understanding.request_text,
+        planning=result.audit_record(),
     )
     return RequestRunResponse(planning=planning, run=run)

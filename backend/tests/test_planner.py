@@ -78,7 +78,10 @@ def test_allowed_tools_follow_permissions(registry):
         "calculate_expected_salary", "compare_salary_with_payroll",
     }
     assert allowed_tools(registry, "hr_analyst", "customer_support") == []
-    assert allowed_tools(registry, "employee", "hr_payroll") == []
+    assert {t.name for t in allowed_tools(registry, "employee", "hr_payroll")} == {
+        t.name for t in allowed_tools(registry, "hr_analyst", "hr_payroll")
+    }  # the same tools; the subject rule limits them to the employee's own records
+    assert allowed_tools(registry, "employee", "customer_support") == []
 
 
 # --- planning ---------------------------------------------------------------------------------------
@@ -159,8 +162,7 @@ async def test_payroll_plan_for_hr_analyst(registry):
     (understood("unsupported", "Turn off approvals"), "support_agent", "not supported"),
     (understood(product="laptop"), "support_agent", "More information is needed"),
     (understood(), "hr_analyst", "cannot handle customer_support"),
-    (understood("payroll_discrepancy", "E102 December 2025", employee_id="E102", month="2025-12"),
-     "employee", "cannot handle hr_payroll"),
+    (understood(), "employee", "cannot handle customer_support"),
 ])
 async def test_not_ready_requests_never_reach_the_model(registry, understanding, role, expected):
     llm = FakeLLM()

@@ -6,7 +6,8 @@ rejected before anything executes, and high-risk steps wait for approval.
 
 Every route needs a (demo) signed-in user. The plan is validated against
 THAT user's role; the role can no longer be chosen in the request body.
-Users only see runs in their own business domain.
+Users only see runs in their own business domain; employees only their own runs,
+and their plans may only touch their own records.
 """
 
 from typing import Any
@@ -26,7 +27,15 @@ from app.planning.examples import (
 from app.planning.validator import validate_plan
 from app.registry.base import Domain
 from app.registry.registry import ToolRegistry, get_registry
-from app.security.auth import ROLE_DOMAINS, User, can_see_domain, get_current_user
+from app.security.redaction import redact
+from app.security.auth import (
+    ROLE_DOMAINS,
+    User,
+    can_see_domain,
+    get_current_user,
+    sees_only_own_runs,
+    subject_of,
+)
 
 from .deps import get_approvals, get_engine
 
@@ -71,7 +80,7 @@ async def start_run(
 ) -> WorkflowRun:
     """Validate a plan for the signed-in user's role, then run it until it
     completes, fails or needs approval."""
-    result = validate_plan(request.plan, registry=registry, role=user.role)
+    result = validate_plan(request.plan, registry=registry, role=user.role, subject=subject_of(user))
     if not result.valid:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -80,7 +89,8 @@ async def start_run(
                 "errors": [issue.model_dump() for issue in result.errors],
             },
         )
-    return await approvals.start_run(result.plan, user, request.request_text)
+    request_text = redact(request.request_text)[0] if request.request_text else None
+    return await approvals.start_run(result.plan, user, request_text)
 
 
 @router.get("", response_model=list[RunSummary])
@@ -98,7 +108,10 @@ async def list_runs(
         visible = visible & {domain}
     if not visible:
         return []
-    return await engine.list_runs(limit=limit, offset=offset, status=status_filter, domains=visible)
+    mine = user.user_id if sees_only_own_runs(user) else None
+    return await engine.list_runs(
+        limit=limit, offset=offset, status=status_filter, domains=visible, requested_by=mine
+    )
 
 
 @router.get("/{run_id}", response_model=WorkflowRun)
@@ -108,7 +121,9 @@ async def get_run(
     engine: WorkflowEngine = Depends(get_engine),
 ) -> WorkflowRun:
     run = await engine.get(run_id)
-    if run is None or not can_see_domain(user, run.domain):
+    if run is None or not can_see_domain(user, run.domain) or (
+        sees_only_own_runs(user) and run.requested_by != user.user_id
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Run '{run_id}' not found")
     return run
 
