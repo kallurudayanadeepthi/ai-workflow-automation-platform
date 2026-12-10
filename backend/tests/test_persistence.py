@@ -149,12 +149,15 @@ def test_api_stores_and_lists_runs(live_client):
     assert live_client.get("/health").json()["storage"] == "postgresql"
 
     analyst = {"Authorization": "Bearer demo-analyst-meera"}
-    created = live_client.post("/runs", json={"plan": PAYROLL_COMPARISON_PLAN}, headers=analyst)
+    created = live_client.post("/runs", json={"plan": PAYROLL_COMPARISON_PLAN,
+                                              "request_text": "Check E102's December 2025 pay."}, headers=analyst)
     assert created.status_code == 201
     run_id = created.json()["run_id"]
 
     history = live_client.get("/runs", headers=analyst).json()
     assert [r["run_id"] for r in history] == [run_id]
+    assert history[0]["requested_by"] == "analyst.meera"
+    assert history[0]["request_text"] == "Check E102's December 2025 pay."
     stored = live_client.get(f"/runs/{run_id}", headers=analyst).json()
     assert stored["status"] == "completed" and stored["requested_by"] == "analyst.meera"
     assert live_client.get("/runs", params={"status": "failed"}, headers=analyst).json() == []

@@ -132,6 +132,8 @@ class WorkflowRun(BaseModel):
             created_at=self.created_at,
             updated_at=self.updated_at,
             step_counts=counts,
+            requested_by=self.requested_by,
+            request_text=self.request_text,
         )
 
 
@@ -146,3 +148,5 @@ class RunSummary(BaseModel):
     created_at: str
     updated_at: str
     step_counts: dict[str, int]
+    requested_by: str | None = None
+    request_text: str | None = Field(default=None, description="The request in the user's words (redacted)")

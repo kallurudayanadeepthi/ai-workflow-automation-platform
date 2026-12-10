@@ -262,6 +262,8 @@ class PostgresRunStore:
                     created_at=_to_iso(row.created_at),
                     updated_at=_to_iso(row.updated_at),
                     step_counts=counts,
+                    requested_by=row.requested_by,
+                    request_text=row.request_text,
                 )
             )
         return summaries

@@ -1,79 +1,61 @@
-import { useEffect, useState } from 'react'
+import { Header } from './components/Header'
+import { DemoNotice, SignIn } from './components/SignIn'
+import { ErrorMessage, Loading } from './components/Status'
+import { NewRequestPage } from './pages/NewRequestPage'
+import { ApprovalsPage } from './pages/ApprovalsPage'
+import { NotFoundPage } from './pages/NotFoundPage'
+import { RunPage } from './pages/RunPage'
+import { RunsPage } from './pages/RunsPage'
+import { useRoute, type Route } from './router'
+import { useSession } from './session/session'
 import './App.css'
 
-type HealthResponse = {
-  status: string
-  service: string
-  phase: string
-}
-
-const HEALTH_URL = 'http://127.0.0.1:8000/health'
-
 export default function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { status, error, retry, token } = useSession()
+  const route = useRoute()
 
-  useEffect(() => {
-    let cancelled = false
-
-    fetch(HEALTH_URL)
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Request failed with status ${response.status}`)
-        }
-        return (await response.json()) as HealthResponse
-      })
-      .then((data) => {
-        if (!cancelled) {
-          setHealth(data)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setError(
-            'The API is unreachable. Start the backend on port 8000, then refresh this page.',
-          )
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  if (status === 'connecting') {
+    return (
+      <main className="page narrow">
+        <Loading label="Connecting to the API…" />
+      </main>
+    )
+  }
+  if (status === 'offline') {
+    return (
+      <main className="page narrow">
+        <h1>AI Workflow Platform</h1>
+        <ErrorMessage message={error ?? 'The API is unreachable.'} onRetry={retry} />
+      </main>
+    )
+  }
+  if (status === 'signed-out') return <SignIn />
 
   return (
-    <main>
-      <p className="eyebrow">Phase 1</p>
-      <h1>AI Workflow Platform</h1>
-      <p className="lede">
-        This page only checks that the React app can reach the FastAPI process.
-      </p>
-
-      <section aria-live="polite">
-        <h2>Backend health</h2>
-        {health ? (
-          <dl>
-            <div>
-              <dt>Status</dt>
-              <dd>{health.status}</dd>
-            </div>
-            <div>
-              <dt>Service</dt>
-              <dd>{health.service}</dd>
-            </div>
-            <div>
-              <dt>Phase</dt>
-              <dd>{health.phase}</dd>
-            </div>
-          </dl>
-        ) : error ? (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        ) : (
-          <p>Checking {HEALTH_URL}…</p>
-        )}
-      </section>
-    </main>
+    <>
+      <Header route={route} />
+      <main className="content">
+        {/* key: switching demo user starts every screen afresh */}
+        <CurrentPage key={token} route={route} />
+      </main>
+      <footer className="app-footer">
+        <DemoNotice />
+      </footer>
+    </>
   )
+}
+
+function CurrentPage({ route }: { route: Route }) {
+  switch (route.page) {
+    case 'new':
+      return <NewRequestPage />
+    case 'runs':
+      return <RunsPage />
+    case 'run':
+      return <RunPage runId={route.runId} />
+    case 'approvals':
+      return <ApprovalsPage />
+    case 'not-found':
+      return <NotFoundPage path={route.path} />
+  }
 }

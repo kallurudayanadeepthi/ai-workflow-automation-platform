@@ -441,3 +441,17 @@ async def test_postgres_store_lets_only_one_decision_win(test_db_url, wipe):
         assert len(winners) == 1
         assert (await store.get_approval(approval.approval_id)).status == winners[0].status
         await engine.aclose()
+
+
+async def test_two_waiting_refunds_for_one_order_pay_only_once(api):
+    # Both runs were checked before either refund existed, so both pause for approval.
+    # Approving both must still refund the order only once (shown in the dashboard demo).
+    first = await start_refund(api)
+    second = await start_refund(api)
+    assert (await decide(api, await pending_id(api, first["run_id"]))).json()["run"]["status"] == "completed"
+
+    outcome = (await decide(api, await pending_id(api, second["run_id"]))).json()
+    assert outcome["approval"]["status"] == "approved"
+    assert outcome["run"]["status"] == "failed"
+    assert "already" in steps(outcome["run"])["s5"]["error"].lower()
+    assert len(refunds()) == 1

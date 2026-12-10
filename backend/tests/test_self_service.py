@@ -169,7 +169,8 @@ async def test_employee_sees_only_his_own_runs(api):
     mine = (await api.post("/runs", json={"plan": plan_for("E102")}, headers=ARJUN)).json()["run_id"]
     colleague = (await api.post("/runs", json={"plan": plan_for("E103")}, headers=MEERA)).json()["run_id"]
 
-    assert [r["run_id"] for r in (await api.get("/runs", headers=ARJUN)).json()] == [mine]
+    listed = (await api.get("/runs", headers=ARJUN)).json()
+    assert [r["run_id"] for r in listed] == [mine] and listed[0]["requested_by"] == "employee.arjun"
     assert (await api.get(f"/runs/{mine}", headers=ARJUN)).status_code == 200
     assert (await api.get(f"/runs/{colleague}", headers=ARJUN)).status_code == 404
     # The HR analyst sees both; support staff see neither.

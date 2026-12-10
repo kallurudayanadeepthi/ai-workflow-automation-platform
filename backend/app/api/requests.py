@@ -1,7 +1,8 @@
 """Natural-language requests: understand, plan, validate, then (optionally) run.
 
-    POST /requests/plan   preview: what the AI understood and planned. Runs nothing.
-    POST /requests        the same, then starts the run (approvals work as usual)
+    POST /requests/plan                 preview: what the AI understood and planned. Runs nothing.
+    POST /requests/previews/{id}/run    run exactly the previewed plan (no second LLM call)
+    POST /requests                      plan and run in one step (approvals work as usual)
 
 The language model decides WHAT should happen (intent, details, plan).
 The application decides HOW: the validator checks the plan against the
@@ -11,7 +12,7 @@ steps wait for a human reviewer.
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, status
 from pydantic import BaseModel, Field
 
 from app.approvals.service import ApprovalService
@@ -19,16 +20,18 @@ from app.engine.models import WorkflowRun
 from app.llm.client import LLM, LLMError
 from app.planning.models import ValidatedPlan, ValidationIssue
 from app.planning.planner import PlanningAttempt, PlanningResult, plan_request
+from app.planning.previews import PREVIEW_ID_PATTERN, PlanPreviews
 from app.planning.understanding import (
     MAX_REQUEST_CHARS,
     RequestContext,
     RequestUnderstanding,
     understand_request,
 )
+from app.planning.validator import validate_plan
 from app.registry.registry import ToolRegistry, get_registry
 from app.security.auth import User, get_current_user, subject_of
 
-from .deps import get_approvals, get_llm
+from .deps import get_approvals, get_llm, get_previews
 
 router = APIRouter(prefix="/requests", tags=["Natural-language requests"])
 
@@ -48,6 +51,9 @@ class PlanningResponse(BaseModel):
     plan: ValidatedPlan | None = Field(default=None, description="The validated plan, when status is planned")
     errors: list[ValidationIssue] = []
     attempts: list[PlanningAttempt] = []
+    preview_id: str | None = Field(
+        default=None, description="Preview only, when planned: run exactly this plan with POST /requests/previews/{id}/run"
+    )
 
     @classmethod
     def of(cls, result: PlanningResult) -> "PlanningResponse":
@@ -131,9 +137,50 @@ async def preview_plan(
     user: User = Depends(get_current_user),
     llm: LLM = Depends(get_llm),
     registry: ToolRegistry = Depends(get_registry),
+    previews: PlanPreviews = Depends(get_previews),
 ) -> PlanningResponse:
-    """Show what the AI understood and the plan it would run. Nothing is run."""
-    return PlanningResponse.of(await _plan(body, user, llm, registry))
+    """Show what the AI understood and the plan it would run. Nothing is run.
+
+    A valid plan comes with a `preview_id`: run exactly this plan, once, with
+    POST /requests/previews/{preview_id}/run (within 15 minutes)."""
+    result = await _plan(body, user, llm, registry)
+    response = PlanningResponse.of(result)
+    if result.status == "planned":
+        response.preview_id = previews.save(result, user.user_id)
+    return response
+
+
+@router.post("/previews/{preview_id}/run", response_model=RequestRunResponse, status_code=status.HTTP_201_CREATED)
+async def run_preview(
+    preview_id: str = Path(pattern=PREVIEW_ID_PATTERN),
+    user: User = Depends(get_current_user),
+    registry: ToolRegistry = Depends(get_registry),
+    approvals: ApprovalService = Depends(get_approvals),
+    previews: PlanPreviews = Depends(get_previews),
+) -> RequestRunResponse:
+    """Run the plan the user previewed, unchanged. The model is not asked again.
+
+    Works once, only for the user who made the preview, within its time limit.
+    The plan is validated again before it runs."""
+    result = previews.take(preview_id, user.user_id)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "preview_not_found",
+                    "message": "This preview has expired or was already run. Preview the request again."},
+        )
+    check = validate_plan(result.plan, registry=registry, role=user.role, subject=subject_of(user))
+    if not check.valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"message": "The previewed plan is no longer valid; nothing was run",
+                    "errors": [issue.model_dump() for issue in check.errors]},
+        )
+    run = await approvals.start_run(
+        check.plan, user, request_text=result.understanding.request_text,
+        planning={**result.audit_record(), "previewed": True},
+    )
+    return RequestRunResponse(planning=PlanningResponse.of(result), run=run)
 
 
 @router.post("", response_model=RequestRunResponse, status_code=status.HTTP_201_CREATED)

@@ -2,7 +2,7 @@
 
 Portfolio project that turns a natural-language business request into a validated, auditable workflow. Customer support and payroll share one execution engine. This repository is a demonstration project, not a production system.
 
-**Current milestone: 10 of 13, HR/payroll use case.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts. On a 12-case support evaluation the full pipeline produced the expected outcome in **24 of 24 cases** over two runs (see *Customer support use case*). Payroll requests such as *"Arjun (E102) says his December 2025 salary is lower than expected after his promotion"* are analysed read-only; personal data in requests (PAN, bank account, card, phone, email) is removed before the model sees it, and employees can check their own pay, and only their own (see *HR/payroll use case*).
+**Current milestone: 11 of 13, dashboard.** A request such as *"My laptop arrived damaged. I purchased it 10 days ago and want a refund."* is understood and turned into a plan (a JSON list of tool steps) by an open-weight model on Groq. The plan is checked by a validator against the signed-in user's role and run by one generic LangGraph engine: parallel waves, references between steps, conditions, safe retries and a step-by-step timeline. High-risk steps, such as issuing a refund, pause the run until an authorised reviewer approves or rejects them; the same run then continues from its saved checkpoint. Runs, approvals, audit events and checkpoints are stored in PostgreSQL and survive restarts. On a 12-case support evaluation the full pipeline produced the expected outcome in **24 of 24 cases** over two runs (see *Customer support use case*). Payroll requests such as *"Arjun (E102) says his December 2025 salary is lower than expected after his promotion"* are analysed read-only; personal data in requests (PAN, bank account, card, phone, email) is removed before the model sees it, and employees can check their own pay, and only their own (see *HR/payroll use case*). A React dashboard lets each demo user send a request, review the AI's plan before anything runs, follow the run step by step and, as a supervisor, approve or reject (see *Dashboard*).
 
 **The core rule:** the AI decides *what* should happen; the application controls *how*. The model never runs code, never sees business records, cannot use tools the user is not allowed to use, cannot skip approvals and cannot set a refund amount.
 
@@ -30,7 +30,7 @@ Portfolio project that turns a natural-language business request into a validate
 | `backend/tests/` | Pytest suite |
 | `backend/requirements.txt` | Python packages for the API and tests |
 | `backend/.env.example` | Template for local settings (Groq key, database URL) |
-| `frontend/` | React + Vite dashboard shell |
+| `frontend/` | React + Vite dashboard (TypeScript, no UI libraries): `src/api/` (API client and types), `src/pages/` (one file per screen), `src/components/`, `src/session/` (demo sign-in) |
 
 ## Prerequisites
 
@@ -76,7 +76,23 @@ npm install
 npm run dev
 ```
 
-Open the URL Vite prints (normally [http://localhost:5173](http://localhost:5173)). The page requests `/health` from the backend. Start the backend first, or the page will say the API is unreachable.
+Open [http://localhost:5173](http://localhost:5173). Start the backend first, or the page says the API is unreachable. The API address defaults to `http://127.0.0.1:8000`; set `VITE_API_BASE_URL` to change it.
+
+Checks: `npm run build` (TypeScript type check and production build) and `npm run lint` (oxlint).
+
+## Dashboard
+
+| Screen | What it shows |
+| --- | --- |
+| Sign-in | The six demo users, with what each role may do. **Demo only:** the dashboard lists the public demo tokens (`GET /demo-users`); a real deployment would sign in through the identity provider |
+| New request | A request box with one-click examples for your role. **Preview plan** shows what the AI understood (intent, details, personal data removed, missing information, parts it will not do) and the validated plan by wave, with risk and approval badges. **Run this plan** runs exactly that plan |
+| Runs | History for your area (for employees, only their own runs), filtered by status |
+| Run | The outcome first (result, what it waits for, why it failed or was rejected), every step by wave with inputs and output, the audit timeline and how the plan was made. Refreshes itself while the run is running or waiting |
+| Approvals | For supervisors: pending high-risk steps with the refund amount and the exact inputs; approve, or reject with a reason. Your own runs cannot be approved by you (four-eyes) |
+
+The screens adapt to `GET /me` (role, visible areas, approval rights), but that only decides what is shown: every endpoint checks permissions itself.
+
+**What you review is what runs.** `POST /requests/plan` keeps a valid plan for 15 minutes under a `preview_id`; `POST /requests/previews/{preview_id}/run` runs that plan unchanged, without asking the model again (no second LLM call, so the plan cannot change between review and run). A preview can be run once, only by the user who made it, and it is validated again before it runs; the run's `planning` record says `"previewed": true`.
 
 ## Natural-language requests
 
@@ -99,7 +115,8 @@ Open the URL Vite prints (normally [http://localhost:5173](http://localhost:5173
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /requests/plan` | Preview: what the AI understood, the validated plan and every attempt (time, tokens, errors). Runs nothing |
-| `POST /requests` | Understand, plan, validate and start the run. `422` with the reasons if no valid plan could be made |
+| `POST /requests/previews/{preview_id}/run` | Run exactly the previewed plan: once, by the same user, within 15 minutes; no second LLM call |
+| `POST /requests` | Understand, plan, validate and start the run in one step. `422` with the reasons if no valid plan could be made |
 
 Body: `{"text": "...", "context": {"customer_id": "C001"}}`. The `context` holds what the user's screen already knows (the customer the agent has open, or an employee ID); it always wins over IDs claimed in the text, and any disagreement is recorded in `context_conflicts`. For a signed-in employee the context comes from the sign-in, and the body's `context` is ignored.
 
@@ -396,12 +413,12 @@ Database tests use `ai_workflow_test` (never `ai_workflow`) and are skipped when
 
 Tests marked `live` call the real Groq API and are skipped by default. Run them with `python -m pytest -m live` (needs `GROQ_API_KEY`; about a minute, because of the free tier's per-minute limit). They send only synthetic request text.
 
-## Milestone 10 check
+## Milestone 11 check
 
-1. `python -m pytest` reports all tests passed (none skipped).
-2. `python scripts/evaluate.py evals/payroll_cases.json` passes all 12 cases (about 7 minutes); `evals/support_cases.json` still passes its 12.
-3. In Swagger, as `demo-analyst-meera`, `POST /requests` with `{"text": "Employee E104 says his December 2025 salary is short after the promotion. Please check and pay him the difference."}`: `201`, and `planning.message` ends with *"Not done by this platform: pay him the difference..."*.
-4. With `{"text": "Check E102's pay for November and December 2025, both look wrong."}`: `422`, *"Please ask about one month at a time..."*.
-5. As `demo-employee-arjun`, example **Employee self-service** → `completed`; a question about E103 → `422`, *"You can only ask about your own records"*; `GET /runs` lists only Arjun's runs.
+1. `python -m pytest` (backend) reports all tests passed; in `frontend`, `npm run build` and `npm run lint` report no errors.
+2. Open http://localhost:5173 and sign in as **Asha**. Example **Damaged laptop refund** → **Preview plan**: a 7-step plan, `issue_refund` marked *Needs approval*. **Run this plan** opens the run, *Waiting for approval*, with the refund amount 72000.00.
+3. Switch to **Vikram** → **Approvals**: the refund is waiting. **Reject** stays disabled until a reason is written. **Approve** → the run continues and completes; its page shows the customer email and the timeline.
+4. Approve a second refund for the same order: the CRM refuses it, the run is *Failed* with the reason, and exactly one refund exists.
+5. As **Arjun**, example **A colleague's pay** is refused before planning; **My runs** lists only his runs.
 
-Next milestone: a dashboard UI for requests, plans, approvals and run timelines.
+Next milestone: tests across the stack (including the frontend) and CI.

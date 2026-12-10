@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.api import approvals as approvals_api
+from app.api import me as me_api
 from app.api import plans as plans_api
 from app.api import requests as requests_api
 from app.api import runs as runs_api
@@ -88,6 +89,7 @@ app.include_router(plans_api.router)
 app.include_router(runs_api.router)
 app.include_router(approvals_api.router)
 app.include_router(requests_api.router)
+app.include_router(me_api.router)
 
 
 @app.get("/health")
