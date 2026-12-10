@@ -15,7 +15,7 @@ run would not keep anyway (the request text is already redacted).
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.planning.planner import PlanningResult
 
@@ -30,7 +30,7 @@ class _Preview:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class PlanPreviews:

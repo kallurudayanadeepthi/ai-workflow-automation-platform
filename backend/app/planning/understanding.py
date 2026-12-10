@@ -194,7 +194,10 @@ UNDERSTANDING_SCHEMA: dict[str, Any] = {
         "customer_id": _NULLABLE_STRING,
         "order_id": _NULLABLE_STRING,
         "product": _NULLABLE_STRING,
-        "reason": {"type": ["string", "null"], "enum": ["damaged_on_arrival", "defective", "changed_mind", "other", None]},
+        "reason": {
+            "type": ["string", "null"],
+            "enum": ["damaged_on_arrival", "defective", "changed_mind", "other", None],
+        },
         "stated_days_since_purchase": {"type": ["integer", "null"]},
         "employee_id": _NULLABLE_STRING,
         "month": _NULLABLE_STRING,

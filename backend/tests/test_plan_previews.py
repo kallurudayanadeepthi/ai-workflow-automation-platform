@@ -4,7 +4,7 @@ The dashboard shows the AI's plan first; "Run this plan" must run THAT plan,
 without asking the model again, once, and only for the person who saw it.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -40,7 +40,7 @@ def understood(**fields):
 
 class Clock:
     def __init__(self):
-        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.now = datetime(2026, 1, 1, tzinfo=UTC)
 
     def __call__(self):
         return self.now

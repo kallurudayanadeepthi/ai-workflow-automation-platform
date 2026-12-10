@@ -1,7 +1,6 @@
 fastapi==0.128.0
 uvicorn==0.40.0
 httpx==0.29.0
-pytest==9.2.0
 langgraph==1.2.25
 pydantic-settings==2.16.4
 sqlalchemy[asyncio]==2.1.10

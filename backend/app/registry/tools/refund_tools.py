@@ -13,7 +13,6 @@ The money path is locked down in three layers:
 """
 
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Literal
 
 from pydantic import BaseModel, Field
 

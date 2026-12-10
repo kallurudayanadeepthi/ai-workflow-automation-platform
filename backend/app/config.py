@@ -8,6 +8,7 @@ later milestones check for them when they are actually needed.
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -41,6 +42,12 @@ class Settings(BaseSettings):
     # gpt-oss "thinks" before answering; low keeps planning fast and within
     # the free tier's tokens-per-minute limit. Empty = the model's default.
     llm_reasoning_effort: str = "low"
+    # "groq" (the real model) or "scripted": fixed answers for the dashboard's demo
+    # requests, for browser tests and CI (app/llm/scripted.py). Never the default.
+    llm_mode: Literal["groq", "scripted"] = "groq"
+
+    # Browser origins allowed to call the API (comma-separated): the Vite dev server.
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     database_url: str = ""
 

@@ -1,6 +1,6 @@
 """Send one request to the real model and print what it understood.
 
-    python scripts/try_understanding.py "My laptop arrived damaged. I purchased it 10 days ago and want a refund." --customer C001
+    python scripts/try_understanding.py "My laptop arrived damaged. I want a refund." --customer C001
     python scripts/try_understanding.py "I'm E102 and my December 2025 salary looks wrong."
 
 Uses GROQ_API_KEY from backend/.env. Nothing is run or stored.

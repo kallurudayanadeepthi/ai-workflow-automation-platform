@@ -10,7 +10,7 @@ the person who started the run, and every approval is decided at most once.
 
 from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Body, Depends, Path, Query
 from pydantic import BaseModel, Field
 
 from app.approvals.models import Approval, ApprovalStatus

@@ -103,6 +103,20 @@ async def test_client_errors_are_not_retried(status, code):
     assert exc.value.code == code and len(sent) == 1
 
 
+async def test_non_json_error_page_is_reported_readably():
+    # Gateways sometimes answer with an HTML page instead of Groq's JSON error.
+    client, _ = client_with(httpx.Response(400, text="<html>Bad gateway request</html>"))
+    with pytest.raises(LLMError) as exc:
+        await ask(client)
+    assert exc.value.code == "bad_request" and "Bad gateway request" in exc.value.message
+
+
+async def test_malformed_retry_after_is_ignored_not_fatal():
+    client, sent = client_with(error(429, **{"retry-after": "soon"}), groq_reply({"ok": True}))
+    response = await ask(client)
+    assert response.data == {"ok": True} and len(sent) == 2
+
+
 @pytest.mark.parametrize("content", ["not json", "[1, 2]"])
 async def test_unusable_answer_is_reported(content):
     client, _ = client_with(groq_reply(content))

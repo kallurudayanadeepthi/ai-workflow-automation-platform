@@ -27,7 +27,6 @@ from app.planning.examples import (
 from app.planning.validator import validate_plan
 from app.registry.base import Domain
 from app.registry.registry import ToolRegistry, get_registry
-from app.security.redaction import redact
 from app.security.auth import (
     ROLE_DOMAINS,
     User,
@@ -36,6 +35,7 @@ from app.security.auth import (
     sees_only_own_runs,
     subject_of,
 )
+from app.security.redaction import redact
 
 from .deps import get_approvals, get_engine
 

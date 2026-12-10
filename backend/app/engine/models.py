@@ -4,7 +4,7 @@ Everything is stored as plain JSON-friendly data so LangGraph can save it
 in a checkpoint now, and Milestone 6 can write it to PostgreSQL.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -36,7 +36,7 @@ EventType = Literal[
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class StepRun(BaseModel):

@@ -52,7 +52,8 @@ class PlanningResponse(BaseModel):
     errors: list[ValidationIssue] = []
     attempts: list[PlanningAttempt] = []
     preview_id: str | None = Field(
-        default=None, description="Preview only, when planned: run exactly this plan with POST /requests/previews/{id}/run"
+        default=None,
+        description="Preview only, when planned: run exactly this plan with POST /requests/previews/{id}/run",
     )
 
     @classmethod

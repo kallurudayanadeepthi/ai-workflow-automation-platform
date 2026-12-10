@@ -225,3 +225,33 @@ async def test_order_bought_10_days_ago_is_still_in_window(registry, tool_ctx):
     order = get_store().orders["ORD-1001"]
     assert tool_ctx.today - order.order_date == timedelta(days=10)
     assert tool_ctx.today - order.delivery_date == timedelta(days=4)
+
+
+# --- the last checks before money moves (Milestone 12) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"eligible": False}, "not marked eligible"),
+        ({"currency": "USD"}, "currency does not match"),
+        ({"refund_amount": "0.00"}, "outside"),
+    ],
+)
+async def test_issue_refund_refuses_a_tampered_proposal(registry, tool_ctx, change, error):
+    _, proposal = await proposal_for(registry, tool_ctx, "ORD-1001")
+    with pytest.raises(ToolExecutionError, match=error):
+        await run(registry, workflow_ctx(tool_ctx), "issue_refund", proposal={**proposal, **change})
+    assert get_store().refunds == {}
+
+
+async def test_refund_amount_needs_the_eligibility_of_the_same_order(registry, tool_ctx):
+    # Mixing two orders' data (e.g. a wrong reference in a plan) must not produce a proposal.
+    order = await run(registry, tool_ctx, "get_order", order_id="ORD-1001", customer_id="C001")
+    lookup = await run(registry, tool_ctx, "get_policy", policy_type="refund", category=order["category"])
+    eligibility = await run(registry, tool_ctx, "check_refund_eligibility", order=order,
+                            policy=lookup["policy"], reason="damaged_on_arrival")
+    other = {**eligibility, "order_id": "ORD-1004"}
+    with pytest.raises(ToolExecutionError, match="different order or policy"):
+        await run(registry, tool_ctx, "calculate_refund_amount", order=order, policy=lookup["policy"],
+                  eligibility=other)

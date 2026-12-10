@@ -18,6 +18,7 @@ if __name__ == "__main__":
         "app.main:app",
         host="127.0.0.1",
         port=int(os.environ.get("PORT", "8000")),
-        reload=True,  # restart automatically when you save a .py file
+        # Restart automatically when you save a .py file; RELOAD=0 turns it off (tests, CI).
+        reload=os.environ.get("RELOAD", "1") != "0",
         loop="asyncio:SelectorEventLoop",
     )

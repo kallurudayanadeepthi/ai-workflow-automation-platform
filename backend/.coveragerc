@@ -1,0 +1,10 @@
+# Coverage settings for:  python -m pytest --cov
+[run]
+source = app
+branch = True
+
+[report]
+# A floor, not a target: the run fails if coverage drops well below today's level (97%).
+fail_under = 90
+skip_covered = True
+show_missing = True

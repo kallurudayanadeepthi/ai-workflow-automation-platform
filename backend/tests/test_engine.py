@@ -320,3 +320,66 @@ def test_role_comes_from_the_user_not_the_body(api):
     response = api.post("/runs", json={"role": "hr_analyst", "plan": PAYROLL_COMPARISON_PLAN}, headers=AGENT)
     assert response.status_code == 422
     assert response.json()["detail"]["errors"][0]["code"] == "permission_denied"
+
+
+# --- references that only fail at run time (Milestone 12) ---------------------------------
+#
+# The validator can only check references into fields it knows. Inside a free-form
+# dict it cannot, so a wrong key there is found at run time: the step must fail
+# clearly (and nothing after it run), never crash or silently skip.
+
+
+class Blob(BaseModel):
+    data: dict[str, int]
+
+
+class Anything(BaseModel):
+    value: int = 0
+
+
+@tool(name="make_blob", description="Returns a free-form dict.", domain="hr_payroll",
+      permission="payroll:read", risk_level="low", idempotent=True)
+async def make_blob(args: Ping, ctx: ToolContext) -> Blob:
+    return Blob(data={"present": 1})
+
+
+@tool(name="use_value", description="Takes one value.", domain="hr_payroll",
+      permission="payroll:read", risk_level="low", idempotent=True)
+async def use_value(args: Anything, ctx: ToolContext) -> Pong:
+    return Pong(calls=args.value)
+
+
+async def run_blob_plan(second_step):
+    engine = make_engine(ToolRegistry([make_blob, use_value]))
+    plan = {"goal": "Runtime reference test", "domain": "hr_payroll", "steps": [
+        {"id": "s1", "tool": "make_blob"},
+        {"id": "s2", "tool": "use_value", "depends_on": ["s1"], **second_step},
+    ]}
+    run = await run_plan(engine, plan, "hr_analyst")
+    return run, by_id(run)["s2"]
+
+
+async def test_working_reference_into_a_dict():
+    run, step = await run_blob_plan({"inputs": {"value": "$s1.output.data.present"}})
+    assert run.status == "completed" and step.output == {"calls": 1}
+
+
+async def test_missing_key_in_inputs_fails_the_step():
+    run, step = await run_blob_plan({"inputs": {"value": "$s1.output.data.missing"}})
+    assert run.status == "failed" and step.status == "failed"
+    assert "missing" in step.error and step.attempts == 0  # the tool never ran
+
+
+async def test_missing_key_in_a_condition_fails_the_step():
+    run, step = await run_blob_plan(
+        {"condition": {"ref": "$s1.output.data.missing", "operator": "equals", "value": 1}})
+    assert run.status == "failed" and step.status == "failed"
+    assert "Condition could not be checked" in [e.message for e in run.events if e.step_id == "s2"][0]
+
+
+async def test_missing_key_before_an_approval_fails_instead_of_asking():
+    # A reviewer must never be asked to approve inputs that cannot be filled in.
+    run, step = await run_blob_plan({"inputs": {"value": "$s1.output.data.missing"}, "requires_approval": True})
+    assert run.status == "failed" and step.status == "failed"
+    assert step.approval_request is None
+    assert "approval_requested" not in [e.type for e in run.events]

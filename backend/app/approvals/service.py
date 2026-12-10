@@ -20,7 +20,7 @@ Order of checks in decide (each one stops the request):
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -29,8 +29,8 @@ from app.db.store import ApprovalStore
 from app.engine.graph import ResumeError, WorkflowEngine
 from app.engine.models import ApprovalDecision, WorkflowRun
 from app.planning.models import ValidatedPlan
-from app.security.redaction import redact
 from app.security.auth import APPROVAL_PERMISSION, User, can_approve, can_see_domain
+from app.security.redaction import redact
 
 from .models import Approval
 
@@ -54,7 +54,7 @@ class DecisionOutcome(BaseModel):
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ApprovalService:

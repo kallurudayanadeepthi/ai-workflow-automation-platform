@@ -7,7 +7,7 @@ a fake clock. The last group repeats the critical paths on PostgreSQL
 """
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -46,7 +46,7 @@ class Clock:
     """A clock the test can move forward."""
 
     def __init__(self) -> None:
-        self.now = datetime(2026, 12, 7, 9, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
 
     def __call__(self) -> datetime:
         return self.now
@@ -430,7 +430,7 @@ async def test_postgres_store_lets_only_one_decision_win(test_db_url, wipe):
         run = await ApprovalService(engine, store).start_run(validated(REFUND_PLAN), DEMO_USERS["demo-agent-asha"])
         [approval] = await store.list_approvals(run_id=run.run_id)
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         results = await asyncio.gather(*(
             store.decide_approval(approval.approval_id, status=status, decided_by=who, decided_at=now,
                                   comment="race")
@@ -454,4 +454,69 @@ async def test_two_waiting_refunds_for_one_order_pay_only_once(api):
     assert outcome["approval"]["status"] == "approved"
     assert outcome["run"]["status"] == "failed"
     assert "already" in steps(outcome["run"])["s5"]["error"].lower()
+    assert len(refunds()) == 1
+
+
+# --- rare failures around decisions (Milestone 12) -----------------------------------------
+
+
+async def test_expiry_loses_to_a_decision_made_meanwhile(api):
+    run = await start_refund(api)
+    approval_id = await pending_id(api, run["run_id"])
+    stale = await api.service.store.get_approval(approval_id)  # read by the expiry job...
+    assert (await decide(api, approval_id)).status_code == 200  # ...then a reviewer approves first
+
+    await api.service._expire(stale)  # the expiry job continues with its stale copy
+    approval = await api.service.store.get_approval(approval_id)
+    assert approval.status == "approved" and approval.decided_by == "supervisor.vikram"
+    assert len(refunds()) == 1
+
+
+async def test_expiry_without_a_checkpoint_is_recorded(api, caplog):
+    run = await start_refund(api)
+    approval_id = await pending_id(api, run["run_id"])
+    await api.engine.checkpointer.adelete_thread(run["run_id"])
+    api.clock.advance(hours=25)
+
+    listed = await api.http.get("/approvals", headers=VIKRAM)  # listing closes overdue approvals
+    assert listed.status_code == 200
+    approval = await api.service.store.get_approval(approval_id)
+    assert approval.status == "expired" and "checkpoint" in approval.resume_error
+    assert any("Expired approval" in r.message for r in caplog.records)
+    assert refunds() == []
+
+
+async def test_crash_while_resuming_is_recorded_and_recoverable(api, monkeypatch):
+    run = await start_refund(api)
+    approval_id = await pending_id(api, run["run_id"])
+    real_resume = api.engine.resume
+
+    async def crash(*args, **kwargs):
+        raise RuntimeError("worker died")
+
+    monkeypatch.setattr(api.engine, "resume", crash)
+    with pytest.raises(RuntimeError, match="worker died"):
+        await decide(api, approval_id)
+    approval = await api.service.store.get_approval(approval_id)
+    assert approval.status == "approved" and approval.resume_error == "error: worker died"
+    assert approval.resumed_at is None and refunds() == []
+
+    # After the fix, recovery replays the saved decision: nobody decides twice.
+    monkeypatch.setattr(api.engine, "resume", real_resume)
+    response = await api.http.post(f"/runs/{run['run_id']}/resume", headers=VIKRAM)
+    assert response.status_code == 200 and response.json()["status"] == "completed"
+    assert len(refunds()) == 1
+
+
+async def test_recovery_after_the_resume_already_happened_changes_nothing(api):
+    run = await start_refund(api)
+    approval_id = await pending_id(api, run["run_id"])
+    assert (await decide(api, approval_id)).json()["run"]["status"] == "completed"
+    # Simulate a crash after the run resumed but before that was written down.
+    store = api.service.store
+    store._approvals[approval_id] = store._approvals[approval_id].model_copy(update={"resumed_at": None})
+
+    response = await api.http.post(f"/runs/{run['run_id']}/resume", headers=VIKRAM)
+    assert response.status_code == 200 and response.json()["status"] == "completed"
+    assert (await store.get_approval(approval_id)).resumed_at is not None
     assert len(refunds()) == 1

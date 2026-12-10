@@ -170,7 +170,8 @@ def policy_checks(
             customer_message=f"Your order has not been delivered yet (current status: {order.status}).",
         ))
 
-    window = f"refund window is {policy.window_days} days" if kind == "refund" else f"window is {policy.window_days} days"
+    window_days = policy.window_days
+    window = f"refund window is {window_days} days" if kind == "refund" else f"window is {window_days} days"
     checks.append(Check(
         check="within_window",
         passed=days is not None and 0 <= days <= policy.window_days,

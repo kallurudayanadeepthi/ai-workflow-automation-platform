@@ -1,0 +1,18 @@
+# Ruff: a fast Python linter.  python -m ruff check .
+line-length = 120
+target-version = "py312"
+
+[lint]
+# F: real errors (unused imports, undefined names)  E/W: style basics  I: import order
+# B: likely bugs  UP: outdated syntax for Python 3.12
+select = ["F", "E", "W", "I", "B", "UP"]
+
+[lint.flake8-bugbear]
+# FastAPI's dependency injection puts these calls in default arguments on purpose.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body", "fastapi.Path"]
+
+[lint.per-file-ignores]
+# The AI prompts are long lines of text. Re-wrapping them would change what the model
+# sees, and the prompts as written are the ones the evaluation sets measured.
+"app/planning/planner.py" = ["E501"]
+"app/planning/understanding.py" = ["E501"]

@@ -8,7 +8,7 @@ service work with either one without knowing which they have:
 """
 
 from collections.abc import Collection
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 
 from sqlalchemy import func, select, update
@@ -148,7 +148,7 @@ def _to_datetime(value: str) -> datetime:
 def _to_iso(value: datetime) -> str:
     # PostgreSQL returns times in the server's time zone; normalise to UTC
     # so a value reads back exactly as it was written.
-    return value.astimezone(timezone.utc).isoformat()
+    return value.astimezone(UTC).isoformat()
 
 
 class PostgresRunStore:
@@ -323,7 +323,7 @@ class PostgresRunStore:
 
 
 def _utc(value: datetime | None) -> datetime | None:
-    return value.astimezone(timezone.utc) if value else None
+    return value.astimezone(UTC) if value else None
 
 
 def _approval(row: ApprovalRow) -> Approval:

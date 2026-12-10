@@ -68,14 +68,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => controller.abort()
   }, [token, attempt])
 
+  // Change token, user and status together: no screen may ever see a new token
+  // with the previous user's details (or no user at all while "signed in").
   const signIn = useCallback((next: string) => {
     storeToken(next)
     setToken(next)
+    setMe(null)
+    setStatus('connecting')
   }, [])
 
   const signOut = useCallback(() => {
     storeToken(null)
     setToken(null)
+    setMe(null)
+    setStatus('signed-out')
   }, [])
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])

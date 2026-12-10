@@ -26,7 +26,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from .models import Base
 from .store import PostgresRunStore
 
-
 # Each statement must be safe to run on every startup (IF NOT EXISTS).
 SCHEMA_UPGRADES = [
     # Milestone 7: events record which tool they are about.

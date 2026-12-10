@@ -1,6 +1,6 @@
 """Understand a request and plan it with the real model. Nothing is run.
 
-    python scripts/try_planning.py "My laptop arrived damaged. I purchased it 10 days ago and want a refund." --customer C001
+    python scripts/try_planning.py "My laptop arrived damaged. I want a refund." --customer C001
     python scripts/try_planning.py "I'm E102. My December 2025 salary looks wrong." --role hr_analyst
     python scripts/try_planning.py "..." --json        (print the full result as JSON)
 

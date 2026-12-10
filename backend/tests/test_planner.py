@@ -40,7 +40,7 @@ def steps_by_id(plan):
 def test_model_format_round_trips(plan):
     back, issues = from_model_format(to_model_format(plan), plan["domain"])
     assert issues == []
-    for original, converted in zip(plan["steps"], back["steps"]):
+    for original, converted in zip(plan["steps"], back["steps"], strict=True):
         assert converted["inputs"] == original["inputs"]
         assert converted["depends_on"] == original.get("depends_on", [])
         assert converted.get("condition") == original.get("condition")

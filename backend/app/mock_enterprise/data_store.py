@@ -13,7 +13,7 @@ replacement window within a month).
 
 import json
 import threading
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -115,7 +115,7 @@ class EnterpriseDataStore:
                 order_id=request.order_id,
                 reason=request.reason,
                 status="created",
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(UTC),
             )
             self.replacements[replacement.replacement_id] = replacement
             return replacement
@@ -143,7 +143,7 @@ class EnterpriseDataStore:
                 reason=request.reason,
                 status="processed",
                 idempotency_key=request.idempotency_key,
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(UTC),
             )
             self.refunds[refund.refund_id] = refund
             return refund
@@ -157,7 +157,7 @@ class EnterpriseDataStore:
                 recipient=recipient,
                 message=request.message,
                 status="sent",
-                sent_at=datetime.now(timezone.utc),
+                sent_at=datetime.now(UTC),
             )
             self.notifications.append(notification)
             return notification
